@@ -97,11 +97,13 @@ replacement, not an event. A change below the threshold keeps the stored bytes �
 node texts and the claims describe — so the drift accumulates against them, and a page that gains a
 sentence a week is re-derived once it has gained a paragraph. The source's record keeps the time of
 that change (`changed_at`, not the check time), and the Sources list marks the row **updated** when the
-change is newer than the seen watermark. The event is the title moving, or at least
+change is newer than the seen watermark. The **body** decides an event: at least
 `max(capture.change_min_words, ⌈stored words × capture.change_min_percent / 100⌉)` word positions
 differing (a replaced word counts once) with an average length above
 `capture.change_min_word_length` (defaults 40 / 1 / 5); a ticking date, a view counter or a typo costs
-a check and a log line, never a model call. The refresh also
+a check and a log line, never a model call. A **title** is a correction, never an event: it is applied
+to the record, the index and the snapshot's frontmatter, and every outline reference shifts with the
+frontmatter's delta — no change time, no change record, no cluster pass, no model call. The refresh also
 writes a **change record** (`<hash>.changes.md`: time, title before and after, the word measurement
 and a diff of the readable body), which the source page offers one click from its head, on every tab.
 The **provisional** feed copy is the exception: the source arrives with it, and the page that replaces
@@ -213,7 +215,7 @@ paths stay read-only.
 | **read later** | The reader's queue of sources. Open until marked done; otherwise a filter of the Sources list, ordered oldest entry first. | the source record + `?readlater=1` |
 | **interest** | A standing rule the reader writes: terms that make a NEW source join the read-later queue. A strong match queues; a weak one is only a suggestion. | `interests/<slug>.md` |
 | **seen watermark** | The instant up to which the reader has read the vault's activity — an arrival or the last real content change of a page. ONE per vault, settled by opening the Sources list; the Start statistic summarizes the same batch and settles nothing. Shared by every client. A record, not a cache. | `.thought-keeper/reader/seen.md` |
-| **updated** | A source whose stored page content was **replaced** after the seen watermark (and that did not also just arrive). An event is the title moving, or at least `max(capture.change_min_words, ⌈stored words × capture.change_min_percent / 100⌉)` word positions differing (a replaced word counts once) with an average length above `capture.change_min_word_length` (defaults 40 / 1 / 5), or the human refreshing that one source — never a **provisional** feed copy replaced by its page on the source's first fetch (ADR 0008). Below the threshold the snapshot is KEPT, so the drift accumulates and a check that only saw a ticked counter, a typo or a reflow leaves no mark at all. The change time is a RECORD; the mark is a display rule in memory, like **new**. | the source's `<hash>.meta` + the Sources row |
+| **updated** | A source whose stored page content was **replaced** after the seen watermark (and that did not also just arrive). An event is the **body** moving: at least `max(capture.change_min_words, ⌈stored words × capture.change_min_percent / 100⌉)` word positions differing (a replaced word counts once) with an average length above `capture.change_min_word_length` (defaults 40 / 1 / 5), or the human refreshing that one source — never a **provisional** feed copy replaced by its page on the source's first fetch (ADR 0008), and never a **title** (a correction: the record and the snapshot's frontmatter are retitled and every outline reference shifts with the delta — no **updated** mark, no change record). Below the threshold the snapshot is KEPT, so the drift accumulates and a check that only saw a ticked counter, a typo or a reflow leaves no mark at all. The change time is a RECORD; the mark is a display rule in memory, like **new**. | the source's `<hash>.meta` + the Sources row |
 | **change record** | What the last EVENT of a URL page did: the time, the title before and after, the word measurement, and a unified diff of the readable body. The reader's view is the **Changes** tab. | `sources/<ab>/<cd>/<hash>.changes.md` |
 | **reconcile / reindex / cleanup** | The repairs: check records against the vault; rebuild the index from the vault; prune dead cluster members. The first two are buttons in Status → Vault; cleanup settles every cluster pass by itself. | Status → Vault |
 

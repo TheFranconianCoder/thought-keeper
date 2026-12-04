@@ -1,0 +1,7 @@
+phases:
+    verify:
+        commands:
+            - mise x -- task audit
+            - mise x -- task format:go
+            - mise x -- task lint:go
+            - mise x -- task web:check

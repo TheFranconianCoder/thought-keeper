@@ -8,7 +8,7 @@ true.
 
 | Entity | Meaning |
 | --- | --- |
-| `Source` | An immutable input: `id`, `hash`, `kind`, `ext`, `path`, `url`, `title`, `original_name`, `tags` (human labels), `auto_tags` (derived labels) and `auto_tags_at`, the reader's marks (`favorite_at`, `read_later_at`, `read_later_done_at`, `read_later_manual`, `read_later_via`), `bytes`, `pages`, `tree_state`, `steps`, `url_status`, `url_checked_at`, `url_changed_at` (the last time the stored snapshot was REPLACED — the event threshold is `capture.change_min_words` / `change_min_percent` / `change_min_word_length`; a drift below it keeps the bytes, and `url_checked_at` is only the last fetch), `bookmark`, `meta`. |
+| `Source` | An immutable input: `id`, `hash`, `kind`, `ext`, `path`, `url`, `title`, `original_name`, `tags` (human labels), `auto_tags` (derived labels) and `auto_tags_at`, the reader's marks (`favorite_at`, `read_later_at`, `read_later_done_at`, `read_later_manual`, `read_later_via`), `bytes`, `pages`, `tree_state`, `steps`, `url_status`, `url_checked_at`, `url_changed_at` (the last time the stored snapshot's BODY was REPLACED — the event threshold is `capture.change_min_words` / `change_min_percent` / `change_min_word_length`; a drift below it keeps the bytes, a title change is a correction and never touches this column, and `url_checked_at` is only the last fetch), `bookmark`, `meta`. |
 | `SourceNode` | A tree node: `node_id`, `parent_id`, `depth`, `ord`, `title`, `summary`, `start_page`, `end_page`, `text_hash`. |
 | `Atom` | One claim: `id`, `topic`, `claim`, `type`, `status`, `body`, `sources`. |
 | `WikiPage` | User-authored Markdown: `id`, `title`, `tags` (human), `auto_tags` (derived), `urls`, `source` (stable `WikiHash`), `favorite_at`, timestamps, body. |
@@ -102,11 +102,13 @@ Notes that matter:
   `auto_tags_at` (NULL = never tagged) is the backfill marker: a completely distilled source without
   it is owed one derivation pass, and an empty answer still stamps it so the pass does not repeat.
 - **`sources.url_checked_at` and `sources.url_changed_at` are different facts.** The first is when
-  the page was last FETCHED; the second is when its readable content last actually differed, and it
-  is a record (`changed_at` in `<hash>.meta`) restored by a reindex. The Sources list orders by
+  the page was last FETCHED; the second is when its readable BODY last actually differed, and it
+  is a record (`changed_at` in `<hash>.meta`) restored by a reindex. A title change is a **correction**,
+  not a change: it lives in `sources.title` (mirrored from the record with `SetTitle`) and in the
+  snapshot's frontmatter, and it never sets `url_changed_at`. The Sources list orders by
   **activity** — `COALESCE(url_changed_at, imported_at)` — so a materially rewritten page takes its change time
-  and rises like an arrival does, while a check that answered the same page moves nothing. The
-  `changed=1` filter selects exactly the non-NULL rows.
+  and rises like an arrival does, while a check that answered the same page moves nothing, and a
+  retitled row keeps its place. The `changed=1` filter selects exactly the non-NULL rows.
 - **`sources.favorite_at` / `read_later_*`** mirror the reader's marks from the source record. The
   record is the truth; `reindex` restores the columns from it. The queue is "open" exactly when
   `read_later_at IS NOT NULL AND read_later_done_at IS NULL`, and it is ordered by `read_later_at`

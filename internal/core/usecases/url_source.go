@@ -1205,11 +1205,12 @@ type DiscoveredChildren struct {
 // RefreshResult summarizes one pass.
 type RefreshResult struct {
 	Checked int
-	// Changed counts the pages whose readable content differs from the stored snapshot — whether the
-	// vault replaced it (Material) or kept it (Deferred).
+	// Changed counts the pages whose readable BODY differs from the stored snapshot — whether the vault
+	// rewrote it (Material) or kept it (Deferred) — including a provenance handover whose text did not
+	// move. A title that moved while the text did not is NOT a change: it is a correction (Retitled).
 	Changed int
-	// Material counts the changes that became an EVENT: the title moved, the drift is above the
-	// threshold (capture.change_min_words / change_min_percent / change_min_word_length), or the human
+	// Material counts the changes that became an EVENT: the body drift is above the threshold
+	// (capture.change_min_words / change_min_percent / change_min_word_length), or the human
 	// refreshed the page. Only these move the change time, write the change record and ask for a
 	// cluster pass. A provisional feed copy replaced by its page moves the bytes without any of them:
 	// it completes the arrival (docs/adr/0008).
@@ -1222,9 +1223,17 @@ type RefreshResult struct {
 	// DeferredHashes names the deferred sources, so the app can publish each one's log line and check
 	// time to an open window.
 	DeferredHashes []string
-	Failed         int
-	Blocked        int
-	Attached       int
+	// Retitled counts the pages a check found retitled — a CORRECTION, never an event. The title is
+	// written into the record and the snapshot's frontmatter; no change time, no change record, no
+	// cluster pass and no outline rebuild follow (docs/adr/0012).
+	Retitled int
+	// TitleCorrections names the pages whose title must be rewritten into the snapshot. The refresh
+	// runs under the shared gate, so it cannot move the object and the outline's references together:
+	// the caller schedules one exclusive retitle for the whole batch.
+	TitleCorrections []TitleCorrection
+	Failed           int
+	Blocked          int
+	Attached         int
 	// Replaced counts attached snapshots a forced fetch replaced with a regular one. A wall or a
 	// failure leaves the attachment in place and does not count here.
 	Replaced int
@@ -1233,9 +1242,9 @@ type RefreshResult struct {
 	// Removed are the pages a SITEMAP no longer lists. A feed never removes an item.
 	Removed int
 	Sources []partialentities.PartialSource
-	// ChangedURLs are the pages whose readable content differs, so the caller knows whether the
-	// association layer has something to regroup. A changed page may be deferred (a date, a counter)
-	// — see Deferred.
+	// ChangedURLs are the pages whose readable BODY moved, or whose bytes a provenance handover
+	// replaced, so the caller knows whether the association layer has something to regroup. A changed
+	// page may be deferred (a date, a counter) — see Deferred. A title-only correction is not here.
 	ChangedURLs []string
 	// Resets are the sources whose snapshot was replaced by a DIFFERENT body. The refresh runs under
 	// the shared gate, so it must not touch a derivation itself: a document run may be in flight. The
@@ -1254,6 +1263,14 @@ type SnapshotReplacement struct {
 	Reason string
 }
 
+// TitleCorrection names a source whose page declared a new title while its readable text did not
+// move. It is applied under the exclusive gate, because the snapshot's frontmatter and the outline's
+// absolute byte references must move together (docs/adr/0012).
+type TitleCorrection struct {
+	Hash  string
+	Title string
+}
+
 // Refresh refreshes the URL sources that are DUE (a scheduled pass: the per-kind intervals decide).
 func (uc URLs) Refresh(ctx context.Context) (RefreshResult, error) {
 	return uc.refreshPass(ctx, true)
@@ -1265,8 +1282,9 @@ func (uc URLs) RefreshAll(ctx context.Context) (RefreshResult, error) {
 }
 
 // RefreshOne refreshes one URL source. It is the Refresh button on a source page, so the human's
-// request is the answer: a difference below the materiality threshold is applied too, because the
-// reader asked for THIS page and a page that quietly refuses to update is not a refresh.
+// request is the answer: a BODY difference below the materiality threshold is applied too, because
+// the reader asked for THIS page and a page that quietly refuses to update is not a refresh. A title
+// that moved alone is still a correction, never an event (docs/adr/0012).
 func (uc URLs) RefreshOne(ctx context.Context, hash string) (RefreshResult, error) {
 	return uc.refreshOne(ctx, hash, true)
 }
@@ -1584,10 +1602,14 @@ func (uc URLs) executeRows(ctx context.Context, rows []entities.Source, schedule
 		engine := rd.EngineLabel()
 		body := strings.TrimSpace(conv.Markdown)
 		bodyChars := utf8.RuneCountInString(body)
+		// The title the page DECLARES. An empty one falls back to the URL for the snapshot and the
+		// record, but a fallback is not a rename: only a non-empty, different title is a correction.
+		declared := strings.TrimSpace(conv.Title)
 		title := conv.Title
 		if title == "" {
 			title = s.URL
 		}
+		retitled := declared != "" && declared != strings.TrimSpace(s.Title)
 		// A retried attachment is only replaced by a page that is actually readable. A JavaScript
 		// shell or a teaser that carries a little navigation text must not overwrite the human's copy.
 		if attached && ignoreAttached {
@@ -1688,7 +1710,8 @@ func (uc URLs) executeRows(ctx context.Context, rows []entities.Source, schedule
 		contentHash := contentHashOf(title, body)
 		// What the SOURCE holds before this fetch: the hash of the bytes the outline and the claims
 		// describe. A check never compares against the LIVE page alone, so a drift below the threshold
-		// ACCUMULATES instead of being flattened by every visit.
+		// ACCUMULATES instead of being flattened by every visit. It is a fingerprint of the bytes, not
+		// the trigger: a differing hash reads the stored body to tell a retitle from real drift.
 		previousContentHash := contentHashFromMeta(s.Meta)
 		// A URL record written before the identity carried the icon has no favicon reference. A
 		// refresh is the natural repair — but the icon belongs to the SITE, not to one snapshot, so it
@@ -1698,9 +1721,15 @@ func (uc URLs) executeRows(ctx context.Context, rows []entities.Source, schedule
 		if favicon == nil {
 			favicon = fetchFavicon(ctx, uc.Fetch, uc.Favicons, uc.Log, s.URL, conv.Favicon)
 		}
-		sameContent := contentHash == previousContentHash
-		if sameContent && !attached && !fromFeed && !wasWalled {
-			// Same content: just record that we checked and the page still answers. A feed copy or a
+		// A collected link that the render finally made readable is a page from now on.
+		becamePage := s.Bookmark && ignoreAttached
+		// A provenance change is an event the threshold cannot judge: the bytes a reader sees are
+		// replaced by the page behind a feed's copy, by a page that cleared its wall, by the page a
+		// collected link finally became, or by the human's own attachment.
+		provenance := attached || fromFeed || wasWalled || becamePage
+		sameBytes := contentHash == previousContentHash
+		if sameBytes && !provenance {
+			// Same bytes: just record that we checked and the page still answers. A feed copy or a
 			// source whose last fetch was walled falls through: the provenance must change even when
 			// the text did not (the page WAS read).
 			uc.repairFavicon(ctx, s, language, previousContentHash, favicon)
@@ -1712,33 +1741,54 @@ func (uc URLs) executeRows(ctx context.Context, rows []entities.Source, schedule
 		}
 
 		// What the STORED SNAPSHOT says, not what the title or the live page says. The body decides
-		// whether the outline has to be rebuilt: a page whose only change is its title keeps its
-		// outline (and its claims), and a reflowed page is compared per node by the rebuild itself.
+		// whether the outline has to be rebuilt and whether the drift is an event: a page whose only
+		// change is its title keeps its bytes, its outline and its claims.
 		oldBody, hadSnapshot := storedSnapshotBody(uc.Store, s.Hash, s.Ext)
-		sameBody := sameContent
-		if hadSnapshot {
-			sameBody = bodyHashOf(body) == bodyHashOf(oldBody)
+		bodyDiffers := !hadSnapshot || bodyHashOf(body) != bodyHashOf(oldBody)
+		if !bodyDiffers && !provenance {
+			if retitled {
+				// The page's TITLE changed while its readable text did not. That is a correction, not
+				// an event (docs/adr/0012): the title is applied to the record and the snapshot's
+				// frontmatter, but the bytes stay, so there is no changed_at, no change record, no
+				// outline rebuild, no cluster pass and no model call.
+				// The stored bytes did NOT move, so their fingerprint must not either: content_hash
+				// still describes the capture those bytes came from (docs/adr/0012).
+				uc.repairFavicon(ctx, s, language, previousContentHash, favicon)
+				_ = uc.Index.SetSourceURLState(ctx, s.Hash, page.Status, now) //nolint:errcheck // the index and the step records are a light; the vault is the truth
+				appendSourceLog(ctx, uc.SourceLog, uc.Clock, s.Hash, "info",
+					"the page's title changed — the snapshot is retitled; the text did not change",
+					map[string]any{"title_before": s.Title, "title_after": declared})
+				res.Retitled++
+				res.TitleCorrections = append(res.TitleCorrections, TitleCorrection{Hash: s.Hash, Title: declared})
+				if uc.Log != nil {
+					uc.Log.Info("url retitled", "url", s.URL, "hash", s.Hash,
+						"title_before", s.Title, "title_after", declared)
+				}
+				continue
+			}
+			// A stale content hash on an old record converges here without a log line: the stored
+			// body is the one the claims describe, so there is nothing to do.
+			uc.repairFavicon(ctx, s, language, previousContentHash, favicon)
+			_ = uc.Index.SetSourceURLState(ctx, s.Hash, page.Status, now) //nolint:errcheck // the index and the step records are a light; the vault is the truth
+			continue
 		}
+
 		// A source that already HAS a snapshot is being updated; one that had none (a queued link)
 		// is arriving. The change time is about the former: a first read is an arrival, not an edit.
-		changed := !sameContent && s.Path != ""
-		// A collected link that the render finally made readable is a page from now on.
-		becamePage := s.Bookmark && ignoreAttached
+		changed := s.Path != ""
 		// ...and only a change a reader would NOTICE is an event. A missing snapshot has nothing to
 		// compare: it counts as material. force is the human's own Refresh button — it asks for THIS
-		// page, so its answer is applied however small the difference is.
+		// page, so its answer is applied however small the BODY difference is; a title-only change is
+		// not material even when the button was pressed.
 		material := changed
 		var shift textdiff.WordShift
 		if changed && hadSnapshot {
-			material, shift = uc.materialChange(s.Title, title, oldBody, body, !sameBody)
-			if force {
+			material, shift = uc.materialChange(oldBody, body, bodyDiffers)
+			if force && bodyDiffers {
 				material = true
 			}
 		}
-		// A provenance change is an event the threshold cannot judge: the bytes a reader sees are
-		// replaced by the page behind a feed's copy, by a page that cleared its wall, by the page a
-		// collected link finally became, or by the human's own attachment.
-		if changed && (fromFeed || wasWalled || becamePage || attached) {
+		if changed && provenance {
 			material = true
 		}
 		// The provisional copy is the one exception even the human's Refresh cannot widen: a record
@@ -1759,7 +1809,7 @@ func (uc URLs) executeRows(ctx context.Context, rows []entities.Source, schedule
 		// link that became a page are provenance changes: the bytes move even when the text barely
 		// does, because the record behind them would otherwise be a lie. A provisional copy's
 		// replacement is such a provenance change, not an event.
-		if changed && !material && !attached && !fromFeed && !wasWalled && !becamePage {
+		if changed && !material && !provenance {
 			uc.repairFavicon(ctx, s, language, previousContentHash, favicon)
 			_ = uc.Index.SetSourceURLState(ctx, s.Hash, page.Status, now) //nolint:errcheck // the index and the step records are a light; the vault is the truth
 			appendSourceLog(ctx, uc.SourceLog, uc.Clock, s.Hash, "info",
@@ -1770,6 +1820,12 @@ func (uc URLs) executeRows(ctx context.Context, rows []entities.Source, schedule
 					"avg_chars":      fmt.Sprintf("%.1f", shift.AvgRunes),
 					"min_word_chars": uc.ChangeMinWordLength, "min_percent": uc.ChangeMinPercent,
 				})
+			if retitled {
+				// The title and the drift are independent facts. The title is applied and the bytes
+				// (with the drift) stay (docs/adr/0012).
+				res.Retitled++
+				res.TitleCorrections = append(res.TitleCorrections, TitleCorrection{Hash: s.Hash, Title: declared})
+			}
 			res.Changed++
 			res.Deferred++
 			res.DeferredHashes = append(res.DeferredHashes, s.Hash)
@@ -1799,7 +1855,7 @@ func (uc URLs) executeRows(ctx context.Context, rows []entities.Source, schedule
 		// provisional feed copy replaced by its page moves the bytes without showing the reader a
 		// difference, and a record of it would claim an event that never happened.
 		if changed && hadSnapshot && material {
-			writeChangeRecord(uc.Store, uc.Log, s.Hash, s.Title, title, oldBody, body, sameBody, shift, now)
+			writeChangeRecord(uc.Store, uc.Log, s.Hash, s.Title, title, oldBody, body, !bodyDiffers, shift, now)
 		}
 		// The icon belongs to the SITE, not to one snapshot: the fetch above already repaired a
 		// missing icon; if it was still unavailable, keep the reference we had rather than writing a
@@ -1847,8 +1903,18 @@ func (uc URLs) executeRows(ctx context.Context, rows []entities.Source, schedule
 			continue
 		}
 		// The row's identity and its metadata are the vault's, and the index mirrors them: the upsert
-		// refreshes only the derived columns, so both are written explicitly.
-		if err := uc.Index.SetSourceTitle(ctx, s.Hash, title); err != nil && uc.Log != nil {
+		// refreshes only the derived columns, so both are written explicitly. A retitled page writes
+		// the RECORD too (SetTitle), because a reindex restores the title from there; SetSourceTitle
+		// alone mirrors the index and would let an old outline erase the correction.
+		if retitled {
+			if uc.Steps != nil {
+				if err := uc.Steps.SetTitle(s.Hash, declared); err != nil && uc.Log != nil {
+					uc.Log.Warn("url refresh: title", "url", s.URL, "err", err)
+				}
+			} else if err := uc.Index.SetSourceTitle(ctx, s.Hash, title); err != nil && uc.Log != nil {
+				uc.Log.Warn("url refresh: title", "url", s.URL, "err", err)
+			}
+		} else if err := uc.Index.SetSourceTitle(ctx, s.Hash, title); err != nil && uc.Log != nil {
 			uc.Log.Warn("url refresh: title", "url", s.URL, "err", err)
 		}
 		if err := uc.Index.SetSourceMeta(ctx, s.Hash, meta); err != nil && uc.Log != nil {
@@ -1893,10 +1959,11 @@ func (uc URLs) executeRows(ctx context.Context, rows []entities.Source, schedule
 			})
 		}
 		if attached {
-			// The old derivation was built on OTHER bytes. A same-content fetch leaves it alone; a
+			// The old derivation was built on OTHER bytes. A same-BODY fetch leaves it alone; a
 			// changed one is reset, so the new snapshot is not mixed with claims about the old one.
+			// Only a body difference invalidates the derivation: a title alone changes no claim.
 			reset := false
-			if !sameContent && uc.Reset != nil {
+			if bodyDiffers && uc.Reset != nil {
 				reset = true
 				if _, rErr := uc.Reset(ctx, s.Hash); rErr != nil {
 					reset = false
@@ -1912,10 +1979,11 @@ func (uc URLs) executeRows(ctx context.Context, rows []entities.Source, schedule
 				})
 			res.Replaced++
 		}
-		// The source's body changed. A document run may be in flight: the caller brings the derivation
+		// The source's BODY changed. A document run may be in flight: the caller brings the derivation
 		// in line through the app's exclusive outline rebuild, which keeps every unchanged part. A
-		// queued row (Path == "") needs no rebuild — it only re-arms its skipped steps below.
-		if !sameBody && s.Path != "" && !attached {
+		// queued row (Path == "") needs no rebuild — it only re-arms its skipped steps below. A
+		// title-only correction never reaches this path at all.
+		if bodyDiffers && s.Path != "" && !attached {
 			reason := "the page changed — the outline is rebuilt; only the parts that changed are derived again"
 			switch {
 			case becamePage:
@@ -1932,7 +2000,7 @@ func (uc URLs) executeRows(ctx context.Context, rows []entities.Source, schedule
 		// The provenance change is written down even when the text is identical: a feed copy that was
 		// finally read, and a wall that cleared, are facts about the source, not about its length.
 		switch {
-		case fromFeed && sameContent:
+		case fromFeed && !bodyDiffers:
 			appendSourceLog(ctx, uc.SourceLog, uc.Clock, s.Hash, "info",
 				"the page was read — the same text as the feed copy; the feed marker was cleared",
 				map[string]any{"chars": bodyChars, "http_status": page.Status})
@@ -1946,7 +2014,10 @@ func (uc URLs) executeRows(ctx context.Context, rows []entities.Source, schedule
 				"the page is readable again — the wall cleared",
 				map[string]any{"chars": bodyChars, "http_status": page.Status})
 		}
-		if !sameContent {
+		// What a caller shows as "changed": the readable body moved, or a provenance handover
+		// replaced the bytes (a feed copy fulfilled by its page, a cleared wall). A pure retitle never
+		// reaches this path.
+		if bodyDiffers || provenance {
 			res.Changed++
 			res.ChangedURLs = append(res.ChangedURLs, s.URL)
 		}
@@ -2482,7 +2553,7 @@ func renderURLSnapshot(rawURL, title string, status int, fetchedAt time.Time, bo
 	fmt.Fprintf(&b, "url: %s\n", rawURL)
 	fmt.Fprintf(&b, "fetched_at: %s\n", fetchedAt.UTC().Format(time.RFC3339))
 	fmt.Fprintf(&b, "http_status: %d\n", status)
-	fmt.Fprintf(&b, "title: %s\n", yamlScalar(title))
+	fmt.Fprintf(&b, "title: %s\n", snapshotTitle(title))
 	if engine != "" {
 		// Provenance, not decoration: the page was READ from a rendered DOM, and the record says so.
 		fmt.Fprintf(&b, "rendered: %s\n", yamlScalar(engine))
@@ -2501,7 +2572,7 @@ func renderBookmarkSnapshot(rawURL, title string, conv interfaces.ConvertedPage,
 	fmt.Fprintf(&b, "url: %s\n", rawURL)
 	fmt.Fprintf(&b, "fetched_at: %s\n", fetchedAt.UTC().Format(time.RFC3339))
 	fmt.Fprintf(&b, "http_status: %d\n", status)
-	fmt.Fprintf(&b, "title: %s\n", yamlScalar(title))
+	fmt.Fprintf(&b, "title: %s\n", snapshotTitle(title))
 	if conv.SiteName != "" {
 		fmt.Fprintf(&b, "site: %s\n", yamlScalar(conv.SiteName))
 	}

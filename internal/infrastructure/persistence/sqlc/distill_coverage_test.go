@@ -2,6 +2,8 @@ package sqlc
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"path/filepath"
 	"strings"
@@ -100,10 +102,16 @@ func TestDistillCoversEveryTextNode(t *testing.T) {
 	// One part with two nodes that carry text — the shape that used to be ONE unit. The outline
 	// stores the REFERENCE (the range in the readable text) plus the hash, never the text itself.
 	one, two := strings.Index(body, "text one"), strings.Index(body, "text two")
+	// The reference is verified against the slice's own hash (the node-text guard), so the fixture
+	// must carry the REAL hashes, not placeholders.
+	textHash := func(s string) string {
+		sum := sha256.Sum256([]byte(s))
+		return hex.EncodeToString(sum[:])
+	}
 	nodes := []entities.SourceNode{
 		{NodeID: "0", Depth: 0, Title: "Doc"},
-		{NodeID: "0.1", Depth: 1, Title: "First part", TextStart: one, TextEnd: one + len("text one"), TextHash: "h1"},
-		{NodeID: "0.1.1", Depth: 2, Title: "Second part", TextStart: two, TextEnd: two + len("text two"), TextHash: "h2"},
+		{NodeID: "0.1", Depth: 1, Title: "First part", TextStart: one, TextEnd: one + len("text one"), TextHash: textHash("text one")},
+		{NodeID: "0.1.1", Depth: 2, Title: "Second part", TextStart: two, TextEnd: two + len("text two"), TextHash: textHash("text two")},
 	}
 	if err := trees.Write(ctx, src.Hash, nodes); err != nil {
 		t.Fatalf("tree sidecar: %v", err)

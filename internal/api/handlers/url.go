@@ -26,6 +26,10 @@ type URLHandler struct {
 	// OnReplaced is called for a source whose snapshot changed by DIFFERENT text. The app resets the
 	// old derivation exclusively and derives again; the handler must not also call OnChanged for it.
 	OnReplaced func(hash, reason string)
+	// OnRetitled applies the TITLE corrections of a pass: the page declared a new title while its
+	// text did not move. The app rewrites the snapshot and shifts the outline exclusively; it is not a
+	// change, so OnChanged and OnReplaced are never called for it (docs/adr/0012).
+	OnRetitled func([]usecases.TitleCorrection)
 	// OnDiscovered hands the NEW pages a feed or a sitemap declared to the fetch queue. Claiming them
 	// without fetching would list sources that never arrive.
 	OnDiscovered func(children []usecases.DiscoveredChildren)
@@ -83,6 +87,9 @@ func (h URLHandler) Post(w http.ResponseWriter, r *http.Request) {
 			h.OnReplaced(r.Hash, r.Reason)
 		}
 	}
+	if h.OnRetitled != nil && len(res.TitleCorrections) > 0 {
+		h.OnRetitled(res.TitleCorrections)
+	}
 	if h.OnChanged != nil {
 		for _, s := range res.Sources {
 			if !resets[s.Hash] {
@@ -98,6 +105,7 @@ func (h URLHandler) Post(w http.ResponseWriter, r *http.Request) {
 		Changed:    res.Changed,
 		Material:   res.Material,
 		Deferred:   res.Deferred,
+		Retitled:   res.Retitled,
 		Failed:     res.Failed,
 		Blocked:    res.Blocked,
 		Attached:   res.Attached,
@@ -133,6 +141,9 @@ func (h URLHandler) PostOne(w http.ResponseWriter, r *http.Request) {
 			h.OnReplaced(r.Hash, r.Reason)
 		}
 	}
+	if h.OnRetitled != nil && len(res.TitleCorrections) > 0 {
+		h.OnRetitled(res.TitleCorrections)
+	}
 	if h.OnChanged != nil {
 		for _, s := range res.Sources {
 			if !resets[s.Hash] {
@@ -148,6 +159,7 @@ func (h URLHandler) PostOne(w http.ResponseWriter, r *http.Request) {
 		Changed:    res.Changed,
 		Material:   res.Material,
 		Deferred:   res.Deferred,
+		Retitled:   res.Retitled,
 		Failed:     res.Failed,
 		Blocked:    res.Blocked,
 		Attached:   res.Attached,

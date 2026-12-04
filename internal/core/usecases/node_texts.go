@@ -17,6 +17,11 @@ import (
 //
 // A node that already carries its text (an outline written before the references existed) is left
 // alone: the file is the authority for what it holds.
+//
+// A resolved slice is checked against the node's TextHash. A mismatch means the reference points at
+// other bytes than the ones the node describes (a snapshot moved under an unshifted outline); the node
+// is left without text, which the distill step answers with ErrOutlineStale. Garbled text must never
+// reach a model.
 func nodeTexts(ctx context.Context, index interfaces.IndexRepository, store interfaces.SourceStore, hash string, nodes []entities.SourceNode) ([]entities.SourceNode, error) {
 	if index == nil || store == nil {
 		return nodes, nil
@@ -49,7 +54,13 @@ func nodeTexts(ctx context.Context, index interfaces.IndexRepository, store inte
 		if n.TextStart < 0 || n.TextEnd > len(text) {
 			continue
 		}
-		n.Text = text[n.TextStart:n.TextEnd]
+		resolved := text[n.TextStart:n.TextEnd]
+		// The slice must be the one the node describes. A range that still fits but points at shifted
+		// text is the silent corruption a moved snapshot used to cause.
+		if n.TextHash != "" && textSliceHash(resolved) != n.TextHash {
+			continue
+		}
+		n.Text = resolved
 	}
 	return nodes, nil
 }

@@ -250,8 +250,10 @@ func TestFeedCopyMarkerIsClearedWhenThePageHasTheSameText(t *testing.T) {
 	if err != nil {
 		t.Fatalf("refresh: %v", err)
 	}
-	if res.Changed != 0 || len(res.Resets) != 0 {
-		t.Fatalf("refresh = %+v, want the same text and no reset", res)
+	// The bytes were REPLACED (the provenance marker cleared), so the pass counts the page as
+	// changed; the text did not move, so there is no reset and no event.
+	if res.Changed != 1 || len(res.Resets) != 0 {
+		t.Fatalf("refresh = %+v, want changed 1 and no reset", res)
 	}
 	one := f.idx.m[f.oneHash]
 	if one.FromFeed || strings.Contains(one.Meta, `"from_feed"`) {

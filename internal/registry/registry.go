@@ -58,10 +58,13 @@ type Deps struct {
 	VocabularyReconcile usecases.Vocabulary
 	Intake              usecases.Sources
 	BuildTree           usecases.Trees
-	StartRun            usecases.Runs
-	DocumentRun         usecases.Derivation
-	Reconcile           usecases.Maintenance
-	Reindex             usecases.Maintenance
+	// RetitleSource applies a page's declared title to its record and snapshot without an event
+	// (docs/adr/0012). The app runs the batch under the exclusive gate.
+	RetitleSource usecases.Trees
+	StartRun      usecases.Runs
+	DocumentRun   usecases.Derivation
+	Reconcile     usecases.Maintenance
+	Reindex       usecases.Maintenance
 	// PruneCommands enforces the assistant's retention in the same tick as the consistency job.
 	PruneCommands usecases.Commands
 	Capture       usecases.Derivation
@@ -127,6 +130,7 @@ func Build(
 	onReprocess func(hash string),
 	onCleanup func(pageID, staleHash string),
 	onReset func(hash, reason string),
+	onRetitled func([]usecases.TitleCorrection),
 	onDiscovered func([]usecases.DiscoveredChildren),
 	scheduler handlers.Runner,
 	pipeline handlers.PipelineProvider,
@@ -477,6 +481,7 @@ func Build(
 			Bulk:         scheduler,
 			OnChanged:    onAdded,
 			OnReplaced:   onReset,
+			OnRetitled:   onRetitled,
 			OnDiscovered: onDiscovered,
 			Mark:         scheduler,
 		},
@@ -541,6 +546,7 @@ func Build(
 		Intake:                 sources,
 		Capture:                derivation,
 		BuildTree:              treesUC,
+		RetitleSource:          treesUC,
 		StartRun:               runs,
 		DocumentRun:            derivation,
 		Reconcile:              maintenance,

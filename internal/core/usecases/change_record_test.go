@@ -100,21 +100,71 @@ func TestRefreshWritesTheChangeRecord(t *testing.T) {
 		t.Errorf("an unchanged title was reported as changed:\n%s", record)
 	}
 
-	// The record is about the LAST change: a title-only change replaces the body diff instead of
-	// leaving a stale one beside a new title.
+	// A title-only difference is a CORRECTION, not an event: it writes no record, so the file still
+	// describes the last real change. The title reaches the record through SetTitle (the app's
+	// exclusive retitle job), not through a change record.
+	before, _ := readChanges(t, store, src.Hash)
 	conv.title = "The Page, renamed"
-	if _, err := uc.RefreshAll(ctx); err != nil {
+	res, err := uc.RefreshAll(ctx)
+	if err != nil {
 		t.Fatalf("title-only refresh: %v", err)
 	}
-	record, _ = readChanges(t, store, src.Hash)
-	if !strings.Contains(record, `Title: "The Page" → "The Page, renamed"`) {
-		t.Errorf("the title change is not in the record:\n%s", record)
+	if res.Retitled != 1 || res.Changed != 0 {
+		t.Fatalf("title-only refresh = retitled %d changed %d, want 1/0", res.Retitled, res.Changed)
 	}
-	if !strings.Contains(record, "Body: unchanged.") {
+	record, _ = readChanges(t, store, src.Hash)
+	if record != before {
+		t.Errorf("a title-only change rewrote the change record:\n%s", record)
+	}
+	if strings.Contains(record, "Body: unchanged.") {
 		t.Errorf("a title-only change claimed a body change:\n%s", record)
 	}
-	if strings.Contains(record, "```diff") {
-		t.Errorf("the old body diff survived a title-only change:\n%s", record)
+	if !strings.Contains(record, "```diff") {
+		t.Errorf("the last real change's diff was lost:\n%s", record)
+	}
+}
+
+// TestAMaterialChangeWithARetitleWritesOneRecord: when the body moves AND the title moved, it is one
+// event. The snapshot is written once, the record names the new title so a reindex keeps it, and the
+// change time moves once.
+func TestAMaterialChangeWithARetitleWritesOneRecord(t *testing.T) {
+	ctx := context.Background()
+	idx := newFakeIndex()
+	store := objects.New(t.TempDir())
+	steps := &fakeSteps{index: idx}
+	fetcher := &fakeFetcher{page: interfaces.FetchedPage{Status: 200, Body: []byte("x")}}
+	conv := &fakeConverter{title: "The Page", markdown: changeRecordPage(false)}
+	uc := usecases.URLs{Fetch: fetcher, Convert: conv, Store: store, Index: idx, Steps: steps, Clock: fixedClock{}}
+
+	src, err := uc.Add(ctx, "https://example.com/retitled-change", false)
+	if err != nil {
+		t.Fatalf("add: %v", err)
+	}
+
+	conv.title = "The Page, renamed"
+	conv.markdown = changeRecordPage(true)
+	res, err := uc.RefreshAll(ctx)
+	if err != nil {
+		t.Fatalf("refresh: %v", err)
+	}
+	if res.Material != 1 || res.Changed != 1 {
+		t.Fatalf("refresh = material %d changed %d, want 1/1", res.Material, res.Changed)
+	}
+	if res.Retitled != 0 {
+		t.Errorf("a retitle inside a material event was counted as a correction: %d", res.Retitled)
+	}
+	record, ok := readChanges(t, store, src.Hash)
+	if !ok {
+		t.Fatalf("a material change wrote no record")
+	}
+	if !strings.Contains(record, `Title: "The Page" → "The Page, renamed"`) {
+		t.Errorf("the record does not name the retitle:\n%s", record)
+	}
+	if got := steps.titles[src.Hash]; got != "The Page, renamed" {
+		t.Errorf("the record's title = %q, want the new one (a reindex must keep it)", got)
+	}
+	if got := steps.changed[src.Hash]; !got.Equal(fixedClock{}.Now()) {
+		t.Errorf("the change time did not move: %v", got)
 	}
 }
 

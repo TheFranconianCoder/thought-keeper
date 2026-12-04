@@ -244,17 +244,22 @@ type ReindexResult struct {
 // RefreshResult is the response of POST /api/v1/refresh-urls.
 type RefreshResult struct {
 	Checked int `json:"checked"`
-	// Changed counts pages whose readable content differs from the stored snapshot — whether the
-	// snapshot was replaced (Material) or kept (Deferred).
+	// Changed counts pages whose readable body differs from the stored snapshot — whether it was
+	// rewritten (Material) or kept (Deferred) — including a provenance handover whose text did not
+	// move. A title that moved while the text did not is a correction (Retitled), not a change.
 	Changed int `json:"changed"`
-	// Material counts the changes that became an EVENT: the title moved, the drift is above the
-	// threshold (capture.change_min_words / change_min_percent / change_min_word_length), or the
-	// human refreshed the page. Only these replace the snapshot, move the change time and write the
-	// record.
+	// Material counts the changes that became an EVENT: the body drift is above the threshold
+	// (capture.change_min_words / change_min_percent / change_min_word_length), or the human refreshed
+	// the page. Only these replace the snapshot, move the change time and write the record. A title
+	// that moved while the text did not is a correction (Retitled), not an event.
 	Material int `json:"material,omitempty"`
 	// Deferred counts the changes BELOW the threshold: the snapshot is kept (it is the baseline the
 	// outline and the claims describe) and the drift accumulates against it. No model is called.
 	Deferred int `json:"deferred,omitempty"`
+	// Retitled counts the pages whose title moved while their text did not. It is a correction, not
+	// an event: the title is applied to the record and the snapshot's frontmatter, and nothing is
+	// derived (docs/adr/0012).
+	Retitled int `json:"retitled,omitempty"`
 	Failed   int `json:"failed"`
 	// Blocked counts pages that answered with a wall (a login, a paywall, a consent gate): the source
 	// is fine, the site is not answering with itself.

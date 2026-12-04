@@ -695,6 +695,9 @@ export interface RefreshResult {
   // threshold, whose snapshot was kept so the drift accumulates. `changed` counts both.
   material?: number;
   deferred?: number;
+  // Pages whose title moved while their text did not: a correction, not an event (the title is
+  // applied to the record and the snapshot; nothing is derived).
+  retitled?: number;
   failed: number;
   // A page that answered with a wall (a login, a paywall) is not a failure: the site is fine, it just
   // did not answer with itself.

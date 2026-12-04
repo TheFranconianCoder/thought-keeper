@@ -192,8 +192,17 @@ runs** — in both directions. **Ask** (a query) is never gated and runs in para
   changed or vanished loses them and is re-armed, and a new node is derived. "Unchanged" has two
   tolerances: a reflow keeps the normalized text hash, and otherwise a part keeps its claims while at
   least 99 % of its words survive (a typo fix, or one changed word in a long paragraph). A paragraph
-  where more changed is derived again. A title change alone replaces the snapshot and touches no
-  claim.
+  where more changed is derived again.
+- **A retitle is a correction, not a change.** A page whose title moved while its readable text did
+  not is not replaced by the refresh: the pass reports the correction (`retitled`), the app applies it
+  under the **exclusive** gate, and the use case writes the `title:` line of the snapshot's
+  frontmatter and the source's record. The body stays byte-identical, so the drift, the node texts and
+  the claims are untouched; because a node's text is an absolute range into the snapshot, every
+  reference shifts by the frontmatter's delta with it (a range that cannot be re-anchored is marked
+  `pending` and the rebuild repairs it). No `changed_at`, no `<hash>.changes.md`, no **updated** mark,
+  no cluster pass, no outline rebuild and no model call follow. An empty title never corrects — the
+  URL fallback is not a rename — and a bookmark, sitemap, feed or listing is never retitled
+  (`docs/adr/0012-the-title-is-a-correction-not-an-event.md`).
 - **Only a MATERIAL change is an event.** The threshold decides what the refresh DOES, not only what
   the reader sees: a change below it does not touch the stored snapshot at all (see
   `docs/adr/0003-the-snapshot-moves-only-on-an-event.md`) — apart from the provenance handovers in the
@@ -204,7 +213,7 @@ runs** — in both directions. **Ask** (a query) is never gated and runs in para
   fetched page against the stored one. An event replaces the snapshot, rebuilds the outline under the
   exclusive gate (a node whose text survived keeps its claims; a reflow keeps the normalized hash; a
   part keeps its claims while at least 99 % of its words survive), re-arms the changed parts, moves the
-  change time, writes the record and asks for a cluster pass. The title moved, or at least
+  change time, writes the record and asks for a cluster pass. The **body** decides it: at least
   `max(capture.change_min_words, ⌈stored words × capture.change_min_percent / 100⌉)` word positions
   differ (a replaced word counts once) and those words average more than
   `capture.change_min_word_length` characters (defaults **40 / 1 / 5**) — a ticking date, a view
@@ -218,7 +227,7 @@ runs** — in both directions. **Ask** (a query) is never gated and runs in para
   the source page shows in its **Changes** tab. A
   **human-attached** snapshot is still a full reset and always an event: the human replaced the bytes
   by hand, and the new bytes are the reader's own answer — the record says what the attachment
-  replaced.
+  replaced. A title that moved alongside such an event is written into the record with it.
 - **A provisional feed copy is not an event.** A feed's copy is replaced by its page on the source's
   FIRST fetch — that replacement is a provenance change and happens whatever the difference is, so the
   bytes are the page's and the outline is built from them — but the reader never had the copy as this

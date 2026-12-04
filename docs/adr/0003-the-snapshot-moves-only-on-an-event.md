@@ -3,7 +3,9 @@
 Status: accepted, 2026-11-19. Supersedes the bullet "the snapshot and the outline always follow the
 bytes" of [ADR 0002](0002-paced-refresh-and-change-records.md). Amended by
 [ADR 0008](0008-the-provisional-copy-completes-the-arrival.md): the first replacement of a
-**provisional** feed copy completes the arrival and is not an event.
+**provisional** feed copy completes the arrival and is not an event. Amended by
+[ADR 0012](0012-the-title-is-a-correction-not-an-event.md): a title move is a correction, not an
+event, and never replaces the snapshot's readable body.
 
 ## Context
 
@@ -33,7 +35,9 @@ not replacing the bytes at all.
   differ AND those words average more than `capture.change_min_word_length` characters. Defaults are
   **40 / 1 / 5** (was 10 / – / 5): the floor governs a short page, the share governs a long one (a
   6 000-word reference page must change 60 words before it is worth a model call). `0` words turns the
-  whole rule off; `0` percent turns off only the share.
+  whole rule off; `0` percent turns off only the share. (Amended by
+  [ADR 0012](0012-the-title-is-a-correction-not-an-event.md): only the body decides an event; a
+  title move is a correction.)
 - **Only an event starts the pipeline.** The snapshot is written, the change record and the change
   time follow, the **updated** mark appears, the outline is rebuilt under the exclusive gate (keeping
   the claims of parts whose text survived), the changed parts are distilled and the cluster pass is

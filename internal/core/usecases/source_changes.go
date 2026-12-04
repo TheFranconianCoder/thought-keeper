@@ -22,14 +22,14 @@ const changesFence = "````"
 // a page that gains a sentence a week is re-derived once it has gained a paragraph (see
 // docs/adr/0003-the-snapshot-moves-only-on-an-event.md).
 //
-// The measurement is a WORD SHIFT against the STORED body, so it accumulates: the title moved, or at
-// least requiredWords word positions differ and those words average more than ChangeMinWordLength
+// The BODY alone decides an event. A title that moved while the text did not is a CORRECTION, not an
+// event (docs/adr/0012-the-title-is-a-correction-not-an-event.md): it is applied to the record and
+// the snapshot's frontmatter, but it writes no change record, moves no change time and asks for no
+// cluster pass. The measurement is a WORD SHIFT against the STORED body, so it accumulates: at least
+// requiredWords word positions differ and those words average more than ChangeMinWordLength
 // characters. A ticking timestamp, a view counter, a typo or a reflow is not an event. Zero words
 // turns the rule off: any difference in the body is material.
-func (uc URLs) materialChange(oldTitle, newTitle, oldBody, newBody string, bodyDiffers bool) (bool, textdiff.WordShift) {
-	if oldTitle != newTitle {
-		return true, textdiff.WordShift{}
-	}
+func (uc URLs) materialChange(oldBody, newBody string, bodyDiffers bool) (bool, textdiff.WordShift) {
 	if !bodyDiffers {
 		return false, textdiff.WordShift{}
 	}

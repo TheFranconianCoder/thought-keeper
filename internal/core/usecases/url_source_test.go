@@ -131,21 +131,32 @@ func TestRefreshURLsDetectsChange(t *testing.T) {
 		t.Fatalf("an unchanged page asked for a derivation reset: %+v", res.Resets)
 	}
 
-	// A new TITLE is not a changed body: the snapshot is rewritten, the outline (and its claims)
-	// stay. Comparing the title-inclusive content_hash alone would rebuild the whole derivation.
+	// A new TITLE is a CORRECTION, not a change: the refresh reports it, the body (and therefore the
+	// outline, the claims and the change time) stays. The snapshot is retitled by the app's exclusive
+	// retitle job, not by the shared-gate pass.
+	beforeTitleChange := readSnapshot(t, store, entities.URLHash("https://example.com/x"), ".md")
 	conv.title = "Another title"
 	res, err = refresh.RefreshAll(ctx)
 	if err != nil {
 		t.Fatalf("refresh title-only: %v", err)
 	}
-	if res.Changed != 1 {
-		t.Fatalf("a retitled page = %+v, want changed 1 (the snapshot bytes changed)", res)
+	if res.Retitled != 1 || res.Changed != 0 || res.Material != 0 {
+		t.Fatalf("a retitled page = %+v, want retitled 1, changed 0, material 0", res)
+	}
+	if len(res.TitleCorrections) != 1 || res.TitleCorrections[0].Title != "Another title" {
+		t.Fatalf("the correction was not reported: %+v", res.TitleCorrections)
 	}
 	if len(res.Resets) != 0 {
 		t.Fatalf("a title-only change asked for an outline rebuild: %+v", res.Resets)
 	}
-	if len(res.Sources) != 1 || res.Sources[0].Title != "Another title" {
-		t.Fatalf("the new title did not reach the row: %+v", res.Sources)
+	if len(res.Sources) != 0 {
+		t.Fatalf("a title-only change published the source as changed: %+v", res.Sources)
+	}
+	if after := readSnapshot(t, store, entities.URLHash("https://example.com/x"), ".md"); after != beforeTitleChange {
+		t.Errorf("the shared-gate refresh rewrote the snapshot for a title-only change")
+	}
+	if idx.m[entities.URLHash("https://example.com/x")].Title != "T" {
+		t.Errorf("the refresh applied the title itself; the app's retitle job owns it")
 	}
 
 	conv.markdown = strings.Repeat("same text ", 60) + " but the page changed"

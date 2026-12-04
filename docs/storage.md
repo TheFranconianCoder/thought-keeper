@@ -146,7 +146,7 @@ Body: +12 -3 lines.
 
 It is written while BOTH bodies are in hand — the refresher already reads the old snapshot to decide
 whether the page changed enough to be derived again — so it costs no extra I/O and keeps no second
-copy of the page, and it is written only for an **event**: the title moved, or at least
+copy of the page, and it is written only for an **event**: at least
 `max(capture.change_min_words, ⌈stored words × capture.change_min_percent / 100⌉)` word positions
 differ (a replaced word counts once) with an average length above `capture.change_min_word_length`
 (defaults 40 / 1 / 5), or the human refreshed the page. A first read is an arrival, not a change — and
@@ -156,19 +156,24 @@ there is no "before" to show and no record to write. Once the copy has survived 
 source's text, and its replacement is an event like any other. An
 unchanged check never touches the file; and a **ticked counter or a typo is not an event at all**: the
 snapshot is kept (it is the baseline the outline and the claims describe), the drift accumulates
-against it, and the source log names the measurement and the threshold it missed. A
-**title-only** change replaces an older body diff with `Body: unchanged.`: the record is always about
-the last event, and the `Words:` line names the measurement that made it one. The diff is
+against it, and the source log names the measurement and the threshold it missed. A **title-only**
+difference writes no record: the title is a **correction** (see §4), and the file always remains the
+last event's record — its `Title:` line appears only when the event itself coincided with a retitle,
+and the `Words:` line names the measurement that made it one. The diff is
 line based (a reflow of an event therefore shows), capped at 2000 lines / 256 KiB with a
 closing note, and the record is a **record**: the bytes it compares are gone once the new snapshot is
 written, so it cannot be rebuilt. It is served by
 `GET /api/v1/sources/{hash}/raw?which=.changes.md` and rendered in the **Changes** tab as a parsed
 change report — the raw file stays behind a disclosure — and it goes away with the source.
 
-The invariant behind it: **`content_hash` in `<hash>.meta` is the hash of the bytes the source holds**,
-and those bytes are replaced only by an event. A check that does not replace the snapshot must not
+The invariant behind it: **`content_hash` in `<hash>.meta` fingerprints the title and body a snapshot
+was WRITTEN with**, and it is written only when the bytes are written. It no longer decides an event:
+a check whose content hash differs reads the stored body to tell a retitle (the body is identical) from
+real drift. A check that does not replace the snapshot must not
 write the fetched hash either — the next check would believe the drift was already stored, and the
-accumulated difference would be lost. The snapshot's own `fetched_at` therefore names when those bytes
+accumulated difference would be lost. A retitle leaves the field as it was: the stored bytes carry the
+corrected title, but the hash still describes the capture, which is why the check compares the title
+against the record as well. The snapshot's own `fetched_at` therefore names when those bytes
 were taken, `url_checked_at` when the page was last seen, and `changed_at` when it last said something
 new; the three are shown beside each other and never conflated.
 
@@ -187,6 +192,14 @@ new; the three are shown beside each other and never conflated.
   `original_name` stays empty.
 - **The title belongs to the document — the model names it.** Only if unavailable does it fall back
   to a declared title, the first heading, or the file name. The decision is logged.
+- **A URL page's title is a correction, and the record is its home.** When a check finds a title the
+  site declares that differs from the source's and the readable text did not move, the title is
+  applied with `SetTitle` (the `<hash>.meta` record plus its index mirror) and pulled into the
+  snapshot's `title:` frontmatter, and every outline `TextStart`/`TextEnd` shifts by the frontmatter's
+  delta. The body stays byte-identical: there is no `changed_at`, no `changed=1` hit, no change
+  record, no cluster pass and no model call. An empty title never corrects (the URL fallback is not a
+  rename), and a bookmark, sitemap, feed or listing is never retitled
+  (`docs/adr/0012-the-title-is-a-correction-not-an-event.md`).
 - **Three classes of URL — one collection.**
   - A URL whose page yields enough text becomes an indexed **document**.
   - One that does not (a video, a JS app) becomes a **bookmark**: metadata only, never distilled.

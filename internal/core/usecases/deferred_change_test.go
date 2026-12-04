@@ -147,7 +147,7 @@ func TestTheShareRuleKeepsALongPageQuiet(t *testing.T) {
 }
 
 // TestTheRefreshButtonAppliesASmallChange: the human asked for THIS page, so its answer is applied
-// however small the difference is.
+// however small the BODY difference is.
 func TestTheRefreshButtonAppliesASmallChange(t *testing.T) {
 	ctx := context.Background()
 	uc, conv, _, store, _, _, hash := driftCase(t, prosePage(400), 40, 1)
@@ -168,5 +168,71 @@ func TestTheRefreshButtonAppliesASmallChange(t *testing.T) {
 	}
 	if _, ok := readChanges(t, store, hash); !ok {
 		t.Errorf("the button wrote no change record")
+	}
+}
+
+// TestASubThresholdDriftWithARetitleIsACorrection: a page whose title moved and whose body drifted
+// below the threshold applies the title and keeps the bytes. The drift stays, the correction is
+// reported, and neither fact is an event (docs/adr/0012).
+func TestASubThresholdDriftWithARetitleIsACorrection(t *testing.T) {
+	ctx := context.Background()
+	uc, conv, _, store, _, steps, hash := driftCase(t, prosePage(400), 40, 1)
+	stored := readSnapshot(t, store, hash, ".md")
+
+	conv.title = "The Page, renamed"
+	conv.markdown = prosePage(420) // +20: below the floor
+	res, err := uc.RefreshAll(ctx)
+	if err != nil {
+		t.Fatalf("refresh: %v", err)
+	}
+	if res.Deferred != 1 || res.Retitled != 1 || res.Material != 0 || res.Changed != 1 {
+		t.Fatalf("refresh = deferred %d retitled %d material %d changed %d, want 1/1/0/1",
+			res.Deferred, res.Retitled, res.Material, res.Changed)
+	}
+	if len(res.TitleCorrections) != 1 || res.TitleCorrections[0].Title != "The Page, renamed" {
+		t.Fatalf("the correction was not reported: %+v", res.TitleCorrections)
+	}
+	if after := readSnapshot(t, store, hash, ".md"); after != stored {
+		t.Errorf("a correction with a below-threshold drift replaced the snapshot")
+	}
+	if got, ok := steps.changed[hash]; ok {
+		t.Errorf("a correction moved the change time: %v", got)
+	}
+	if _, ok := readChanges(t, store, hash); ok {
+		t.Errorf("a correction wrote a change record")
+	}
+}
+
+// TestTheRefreshButtonDoesNotPromoteATitle: the human's button applies a small BODY difference, but a
+// title-only difference stays a correction even there. A below-threshold body drift under the same
+// button is still an event.
+func TestTheRefreshButtonDoesNotPromoteATitle(t *testing.T) {
+	ctx := context.Background()
+	uc, conv, _, store, _, steps, hash := driftCase(t, prosePage(400), 40, 1)
+
+	conv.title = "The Page, renamed"
+	res, err := uc.RefreshOne(ctx, hash)
+	if err != nil {
+		t.Fatalf("refresh one title-only: %v", err)
+	}
+	if res.Retitled != 1 || res.Material != 0 || res.Changed != 0 {
+		t.Fatalf("button on a title-only difference = retitled %d material %d changed %d, want 1/0/0",
+			res.Retitled, res.Material, res.Changed)
+	}
+	if got, ok := steps.changed[hash]; ok {
+		t.Errorf("the button promoted a title to an event: %v", got)
+	}
+
+	conv.markdown = prosePage(410) // +10: still a body difference the button applies
+	res, err = uc.RefreshOne(ctx, hash)
+	if err != nil {
+		t.Fatalf("refresh one body: %v", err)
+	}
+	if res.Material != 1 || res.Retitled != 0 {
+		t.Fatalf("button on a body drift = material %d retitled %d, want 1/0",
+			res.Material, res.Retitled)
+	}
+	if got := readSnapshot(t, store, hash, ".md"); !strings.Contains(got, strings.TrimSpace(prosePage(410))) {
+		t.Errorf("the button did not apply the body difference")
 	}
 }

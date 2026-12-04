@@ -301,7 +301,9 @@ One SSE connection (`GET /api/v1/events`) replaces polling. Event types:
   parse falls back to it. The rail's **Changed** time opens the same tab. A source that
   never changed materially has no strip and no tab — a ticking counter or a typo does not even replace
   the snapshot, and the drift below the threshold accumulates instead; the record is the LAST event
-  only (an older version is not kept).
+  only (an older version is not kept). A **retitle** writes no record and no strip: the new title
+  arrives through the existing `source` event, the body is unchanged, and a rename is not knowledge
+  (ADR 0012).
 - **A link that already IS a source opens that source.** In a wiki page's prose and in a sitemap's,
   feed's or listing's snapshot, a link whose address the vault already holds opens `#/sources/<hash>` instead of
   the web. The addresses are matched by key (a fragment or a trailing slash does not matter), and a

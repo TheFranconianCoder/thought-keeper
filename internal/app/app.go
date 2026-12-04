@@ -1131,7 +1131,7 @@ func (a *App) applyMemoryLimit(mb int) {
 // config apply; the DB, the hub, the gate and the App's callbacks stay the same.
 func (a *App) buildWiring(cfg config.Config) registry.Deps {
 	return registry.Build(cfg, a.db, a, a, a, a.onAdded, a.onRemoved, a.ScheduleWikiTag,
-		a.ScheduleWikiReprocess, a.ScheduleWikiCleanup, a.ScheduleSnapshotRebuild,
+		a.ScheduleWikiReprocess, a.ScheduleWikiCleanup, a.ScheduleSnapshotRebuild, a.ScheduleRetitles,
 		a.ScheduleDiscoveredChildren, a, a, a, a, a, a, a.hub, a.log)
 }
 
@@ -4562,12 +4562,17 @@ func (a *App) fetchQueuedPage() bool {
 // every source whose snapshot was REPLACED (exclusive, after any running run) and a pump for the rest.
 // The rebuild KEEPS the derivation: only the parts whose text changed lose their claims. A change
 // below the threshold replaced nothing, so it owes nothing but its log line — publishing it lets an
-// open source page show the check and the measurement without waking the pipeline.
+// open source page show the check and the measurement without waking the pipeline. A CORRECTION
+// (a retitled page, a title-only difference) is applied by one exclusive retitle batch and pumps
+// nothing (docs/adr/0012).
 func (a *App) applyRefreshResult(res usecases.RefreshResult, focus string) {
 	resets := make(map[string]bool, len(res.Resets))
 	for _, r := range res.Resets {
 		resets[r.Hash] = true
 		a.ScheduleSnapshotRebuild(r.Hash, r.Reason)
+	}
+	if len(res.TitleCorrections) > 0 {
+		a.ScheduleRetitles(res.TitleCorrections)
 	}
 	for _, s := range res.Sources {
 		if !resets[s.Hash] {
@@ -4631,6 +4636,37 @@ func (a *App) ScheduleSnapshotRebuild(hash, reason string) {
 		}
 		a.publish("source", map[string]any{"hash": hash})
 		a.pumpPipeline("outline after a changed snapshot")
+	}()
+}
+
+// ScheduleRetitles applies the title corrections of one refresh pass. A correction rewrites the
+// snapshot's frontmatter and must move every outline reference with it, so the whole batch runs under
+// ONE exclusive write: the refresh itself ran under the shared gate. A failure on one source is logged
+// and the batch continues — a rename nobody could apply must not hold the rest. No admission is
+// booked, no pipeline is pumped and no interest is matched: a retitle is not an arrival and not a
+// change (docs/adr/0012).
+func (a *App) ScheduleRetitles(corrections []usecases.TitleCorrection) {
+	if len(corrections) == 0 {
+		return
+	}
+	go func() {
+		corrected := make([]string, 0, len(corrections))
+		err := a.ExclusiveWrite(context.Background(), "retitle", func(ctx context.Context) error {
+			for _, c := range corrections {
+				if _, rErr := a.deps().RetitleSource.Retitle(ctx, c.Hash, c.Title); rErr != nil {
+					a.log.Warn("retitle failed", "hash", c.Hash, "err", rErr)
+					continue
+				}
+				corrected = append(corrected, c.Hash)
+			}
+			return nil
+		})
+		if err != nil {
+			a.log.Warn("retitle pass did not finish", "err", err)
+		}
+		for _, hash := range corrected {
+			a.publish("source", map[string]any{"hash": hash})
+		}
 	}()
 }
 

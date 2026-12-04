@@ -5,7 +5,9 @@ Status: accepted, 2026-11-18. Superseded in part by
 difference, and the threshold is 40 / 1 % / 5. The pacing, the change record and the one-place due
 rule stand. The pacing is extended by
 [ADR 0004](0004-one-source-per-gap-for-the-whole-update-path.md): the gap now takes one SOURCE into
-the update path, not one due page.
+the update path, not one due page. Amended by
+[ADR 0012](0012-the-title-is-a-correction-not-an-event.md): a title move is a correction, not an
+event, and never writes a change record.
 
 ## Context
 
@@ -44,11 +46,15 @@ maintains `.gitignore`; it never runs git) or keeping every revision (disk, comp
   ticked one-digit counter counts zero. A change is material when the title moved, or when at least
   `capture.change_min_words` word positions differ AND those words average more than
   `capture.change_min_word_length` characters (defaults 10 and 5; `0` words turns the rule off).
+  (Amended by [ADR 0012](0012-the-title-is-a-correction-not-an-event.md): only the body decides a
+  material change; a title move is a correction, not an event.)
 - **A material change leaves a change record** (`sources/<ab>/<cd>/<hash>.changes.md`), written on the
   in-place rewrites while BOTH bodies are in hand: the time, the title before and after, the word
   measurement, and a line-based unified diff of the readable body (capped at 2000 lines / 256 KiB). It is a **record**,
   not a cache: the old bytes are gone, so it cannot be rebuilt. A first read writes nothing; a
-  title-only change replaces an older diff with "body unchanged". The PWA shows it in a **Changes**
+  title-only change replaces an older diff with "body unchanged". (Amended by
+  [ADR 0012](0012-the-title-is-a-correction-not-an-event.md): a title-only change writes no record.)
+  The PWA shows it in a **Changes**
   tab and a strip under the source head, on every tab. Git ignores it like the log: the snapshot
   itself is committed, and its own diff is canonical.
 - **No history, no compression.** Only the last change is recorded; keeping superseded revisions (or
@@ -62,7 +68,9 @@ maintains `.gitignore`; it never runs git) or keeping every revision (disk, comp
   of a reflowed part: the record answers "what does the page say now", the tolerance answers "is the
   claim still true".
 - The change record and the change time are separate facts. A title-only change writes a record and
-  touches no claim; an unchanged check touches neither.
+  touches no claim; an unchanged check touches neither. (Amended by
+  [ADR 0012](0012-the-title-is-a-correction-not-an-event.md): a title-only change writes neither a
+  record nor a change time.)
 - The index gains a partial index (`kind = 'url'`, `url_checked_at`). No shape change.
 - A committed vault keeps the full history of a snapshot in git; the record is the in-app story and
   is not part of that history.

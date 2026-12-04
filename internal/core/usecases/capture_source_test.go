@@ -96,6 +96,9 @@ func (f *fakeSteps) SetTitle(hash, title string) error {
 		f.titles = map[string]string{}
 	}
 	f.titles[hash] = title
+	if f.index != nil {
+		_ = f.index.SetSourceTitle(context.Background(), hash, title)
+	}
 	return nil
 }
 
