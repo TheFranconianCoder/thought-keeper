@@ -489,7 +489,10 @@ carry the reason (`link failed · …`). A light that disagrees with its own num
   `pipeline.parallel_queries` workers).
 - **Vault housekeeping (Status → Vault):** the repairs listed in `operations.md`. Every one is a
   BUTTON that says what it will do before it is pressed; the cluster pass settles itself, so the
-  dead-member prune and the findings refresh need no button at all.
+  dead-member prune and the findings refresh need no button at all. At start a cluster record whose
+  membership rows disagree is repaired in place from the record after the consistency check finds
+  it, and the check runs again; one interrupted cluster write never rebuilds the whole index
+  (ADR 0013).
 - Every run names its step (`runs.step`).
 
 ## 6. Jobs, gate and automation

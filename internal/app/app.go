@@ -1046,7 +1046,41 @@ func (a *App) Run() error {
 // startupSequence is the start's work after the API is up: rebuild the index if the vault needs it,
 // then start everything that writes.
 func (a *App) startupSequence() {
-	a.startupRepair()
+	// One watchdog for the whole read-only window: the consistency check and the local cluster
+	// repair used to run on context.Background(), outside the timer that guarded the rebuild.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	stop := make(chan struct{})
+	defer close(stop)
+	go func() {
+		ticker := time.NewTicker(30 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-a.quit:
+				cancel()
+				return
+			case <-stop:
+				return
+			case <-ticker.C:
+				if a.repairStalled() {
+					a.log.Warn("startup: the repair made no progress — aborting")
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+	if err := a.startupRepair(ctx); err != nil {
+		// Fail closed: a failed or cancelled pass may have written part of the index. Workers must
+		// not start against it, and writes stay refused until a restart runs the repair to completion.
+		a.log.Error("startup: repair did not finish — the vault stays read-only until a restart", "err", err)
+		return
+	}
+	if err := ctx.Err(); err != nil {
+		a.log.Error("startup: repair aborted — the vault stays read-only until a restart", "err", err)
+		return
+	}
 	a.endRepair()
 	// The reader-facing reports (vocabulary health, duplicate claims) are full vault scans, and the
 	// Status lens asks for them on entry. They are built now, while nobody is waiting, so the first
@@ -2233,8 +2267,13 @@ func (a *App) Repairing() bool {
 // persisted state.
 func (a *App) RepairProgress(phase string, done, total int) {
 	a.repairMu.Lock()
+	// Only completed work moves the stall timer. A callback that repeats the same phase and count
+	// is a heartbeat, not progress; resetting on it would keep a hung pass read-only for ever.
+	progressed := phase != a.repair.Phase || done > a.repair.Done
 	a.repair.Phase, a.repair.Done, a.repair.Total = phase, done, total
-	a.repairLast = time.Now()
+	if progressed {
+		a.repairLast = time.Now()
+	}
 	publish := time.Since(a.repairPublish) >= repairPublishEvery
 	if publish {
 		a.repairPublish = time.Now()
@@ -4817,14 +4856,17 @@ func (a *App) startDistill(hash string) {
 // startupRepair restores consistency BEFORE the HTTP server starts. The reader must never see a
 // cluster the vault already says does not exist: the index is a cache, and the files are the truth.
 //
-// The index is rebuilt when the consistency check finds a disagreement (a cluster record without its
-// rows, a row without its record, a member whose claim is gone) or when the source index is empty.
-func (a *App) startupRepair() {
+// The index is rebuilt when the consistency check finds damage a local repair cannot settle, or
+// when the source index is empty. A cluster record whose membership rows disagree is repaired in
+// place AFTER the check finds it, and the check runs again (ADR 0013): one interrupted cluster write
+// must not rebuild a 439,000-claim vault. An error is returned rather than swallowed: the caller
+// must not start writers against an index whose repair could not be established.
+func (a *App) startupRepair(ctx context.Context) error {
 	if a.deps().Reindex.Index == nil || a.db == nil {
-		return
+		return nil
 	}
 	// The audit first: a run a previous process left "running" has no worker behind it any more.
-	if n, err := a.deps().StartRun.AbandonLeftovers(context.Background(), "interrupted by a restart"); err != nil {
+	if n, err := a.deps().StartRun.AbandonLeftovers(ctx, "interrupted by a restart"); err != nil {
 		a.log.Warn("startup: leftover runs not closed", "err", err)
 	} else if n > 0 {
 		a.log.Info("startup: closed runs a previous process left running", "runs", n)
@@ -4841,10 +4883,34 @@ func (a *App) startupRepair() {
 	a.RepairProgress("", 0, 0) // the consistency check has no count to report
 	a.log.Info("startup: checking vault consistency")
 	started := time.Now()
-	needsRepair, reason, stale, checkErr := a.deps().Reindex.NeedsRepair(context.Background())
+	needsRepair, reason, stale, checkErr := a.deps().Reindex.NeedsRepair(ctx)
 	if checkErr != nil {
 		a.log.Warn("startup: consistency check failed", "err", checkErr)
+		return checkErr
 	}
+
+	if needsRepair && ctx.Err() == nil {
+		// A cluster record is the truth and its membership rows are a cache. Only a check that
+		// actually found a disagreement pays for the local repair and the second check; a clean
+		// start scans the vault once, as before.
+		a.gate.Lock()
+		repaired, repairErr := a.deps().Reindex.RepairClusters(ctx)
+		a.gate.Unlock()
+		if repairErr != nil {
+			a.log.Warn("startup: local cluster repair failed", "err", repairErr)
+			return repairErr
+		}
+		if repaired.Repaired > 0 || repaired.Removed > 0 {
+			a.log.Info("startup: repaired cluster membership in place",
+				"repaired", repaired.Repaired, "removed", repaired.Removed)
+		}
+		needsRepair, reason, stale, checkErr = a.deps().Reindex.NeedsRepair(ctx)
+		if checkErr != nil {
+			a.log.Warn("startup: consistency check after repair failed", "err", checkErr)
+			return checkErr
+		}
+	}
+
 	if stale > 0 {
 		// The normal residue of a re-derivation: the record still lists members whose claims are
 		// gone. The index membership went with them, retrieval never sees them, and the cluster pass
@@ -4853,64 +4919,42 @@ func (a *App) startupRepair() {
 			"records", stale)
 	}
 
-	runReindex := func(why string) {
-		// No deadline: the rebuild reports its progress and the reader can watch it. It is bounded by
-		// a STALL watchdog instead — a pass that keeps making progress may take as long as it needs,
-		// and a pass that stops is aborted so the vault does not stay read-only for ever.
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-		stop := make(chan struct{})
-		defer close(stop)
-		go func() {
-			ticker := time.NewTicker(30 * time.Second)
-			defer ticker.Stop()
-			for {
-				select {
-				case <-a.quit:
-					cancel()
-					return
-				case <-stop:
-					return
-				case <-ticker.C:
-					if a.repairStalled() {
-						a.log.Warn("startup: the rebuild made no progress — aborting", "reason", why)
-						cancel()
-						return
-					}
-				}
-			}
-		}()
+	runReindex := func(why string) error {
+		// No deadline: a pass that keeps making progress may take as long as it needs. The watchdog
+		// in startupSequence owns the context for this whole window, including the check and the
+		// local cluster repair that ran after it.
 		a.gate.Lock()
 		res, err := a.deps().Reindex.Reindex(ctx)
 		a.gate.Unlock()
 		if err != nil {
 			a.log.Warn("startup: reindex failed", "reason", why, "err", err)
-			return
+			return err
 		}
 		a.log.Info("startup: reindexed the vault",
 			"reason", why, "sources", res.Scanned, "atoms", res.Atoms,
 			"clusters", res.Clusters, "clusters_removed", res.ClustersRemoved,
 			"atoms_removed", res.AtomsRemoved, "steps", res.Steps, "parts_pruned", res.PartsPruned, "skipped", res.Skipped,
 			"dur", time.Since(started).Round(time.Millisecond).String())
+		return nil
 	}
 
 	if needsRepair {
 		a.log.Warn("startup: the association layer is inconsistent", "reason", reason)
 		a.log.Warn("startup: rebuilding the index before accepting writes", "reason", reason)
-		runReindex(reason)
-	} else if checkErr == nil {
-		// Say that the check RAN, not only when it failed: "no news" is not evidence of a check.
-		a.log.Info("startup: vault consistency ok", "dur", time.Since(started).Round(time.Millisecond).String())
+		return runReindex(reason)
 	}
+	// Say that the check RAN, not only when it failed: "no news" is not evidence of a check.
+	a.log.Info("startup: vault consistency ok", "dur", time.Since(started).Round(time.Millisecond).String())
 
 	count, countErr := persistence.CountChecked(a.db, "sources")
 	if countErr != nil {
 		a.log.Warn("startup: source count failed", "err", countErr)
-		return
+		return countErr
 	}
 	if count == 0 {
-		runReindex("the source index is empty")
+		return runReindex("the source index is empty")
 	}
+	return nil
 }
 
 // startupSweep makes a fresh start self-healing: it repairs referential damage, builds trees

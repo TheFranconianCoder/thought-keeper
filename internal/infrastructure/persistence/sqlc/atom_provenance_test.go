@@ -2,6 +2,8 @@ package sqlc
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
 	"path/filepath"
 	"strings"
@@ -15,6 +17,7 @@ import (
 	"github.com/TheFranconianCoder/thought-keeper/internal/infrastructure/objects"
 	"github.com/TheFranconianCoder/thought-keeper/internal/infrastructure/persistence"
 	"github.com/TheFranconianCoder/thought-keeper/internal/infrastructure/sourcemeta"
+	"github.com/TheFranconianCoder/thought-keeper/internal/types"
 )
 
 // TestSaveAtomKeepsProvenanceWhenSourceIsMissing is the regression guard for the silent
@@ -35,8 +38,8 @@ func TestSaveAtomKeepsProvenanceWhenSourceIsMissing(t *testing.T) {
 	bad := before
 	bad.Sources = []entities.AtomSource{{Hash: "not-an-indexed-source", NodeID: "0.1"}}
 	bad.Claim = "a rewritten claim"
-	if err := atoms.SaveAtom(ctx, bad); err == nil {
-		t.Fatal("saving an atom with an unknown source hash must fail")
+	if err := atoms.SaveAtom(ctx, bad); !errors.Is(err, types.ErrNotFound) {
+		t.Fatalf("saving an atom with an unknown source hash = %v, want ErrNotFound", err)
 	}
 
 	after, err := atoms.GetAtom(ctx, atomID)
@@ -134,5 +137,80 @@ func TestReindexRestoresAtomProvenanceFromFiles(t *testing.T) {
 		t.Fatalf("list by source: %v", err)
 	} else if len(n) != 1 || n[0].ID != atomID {
 		t.Errorf("the source still shows %d claims, want 1", len(n))
+	}
+}
+
+// TestSaveAtomsWritesTheBatch: the batched path writes every claim and its provenance, not just the
+// first row of the batch.
+func TestSaveAtomsWritesTheBatch(t *testing.T) {
+	ctx := context.Background()
+	_, atoms, _, _, first := seedVault(t)
+	before, err := atoms.GetAtom(ctx, first)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	hash := before.Sources[0].Hash
+	now := testClock{}.Now()
+	batch := make([]entities.Atom, 5)
+	for i := range batch {
+		batch[i] = entities.Atom{
+			ID: ulid.Make(), Topic: "eng", Path: fmt.Sprintf("eng/%d.md", i),
+			Claim: fmt.Sprintf("claim %d", i), Body: "body", Status: entities.AtomActive,
+			Sources:   []entities.AtomSource{{Hash: hash, NodeID: "0.1"}},
+			CreatedAt: now, UpdatedAt: now,
+		}
+	}
+	if err := atoms.SaveAtoms(ctx, batch); err != nil {
+		t.Fatalf("save batch: %v", err)
+	}
+	for _, want := range batch {
+		got, err := atoms.GetAtom(ctx, want.ID)
+		if err != nil {
+			t.Fatalf("get %s: %v", want.ID, err)
+		}
+		if got.Claim != want.Claim || len(got.Sources) != 1 || got.Sources[0].Hash != hash {
+			t.Fatalf("claim %s not written with provenance: %+v", want.ID, got)
+		}
+	}
+	if n, err := atoms.ListAtomsBySource(ctx, hash); err != nil {
+		t.Fatalf("list by source: %v", err)
+	} else if len(n) != len(batch)+1 {
+		t.Fatalf("source shows %d claims, want %d", len(n), len(batch)+1)
+	}
+}
+
+// TestSaveAtomsRollsBackTheWholeBatch: an unresolvable source hash aborts every write in the batch,
+// including the claims that came before it. This is the provenance rule at batch scale.
+func TestSaveAtomsRollsBackTheWholeBatch(t *testing.T) {
+	ctx := context.Background()
+	_, atoms, _, _, first := seedVault(t)
+	before, err := atoms.GetAtom(ctx, first)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	hash := before.Sources[0].Hash
+	now := testClock{}.Now()
+	good := entities.Atom{
+		ID: ulid.Make(), Topic: "eng", Path: "eng/good.md", Claim: "good", Body: "body",
+		Status: entities.AtomActive, Sources: []entities.AtomSource{{Hash: hash, NodeID: "0.1"}},
+		CreatedAt: now, UpdatedAt: now,
+	}
+	bad := good
+	bad.ID = ulid.Make()
+	bad.Claim = "bad"
+	bad.Sources = []entities.AtomSource{{Hash: "not-an-indexed-source", NodeID: "0.1"}}
+
+	if err := atoms.SaveAtoms(ctx, []entities.Atom{good, bad}); err == nil {
+		t.Fatal("a batch with an unknown source hash must fail")
+	}
+	if _, err := atoms.GetAtom(ctx, good.ID); !errors.Is(err, types.ErrNotFound) {
+		t.Fatalf("a rolled-back claim is still indexed: %v", err)
+	}
+	after, err := atoms.GetAtom(ctx, first)
+	if err != nil {
+		t.Fatalf("get after: %v", err)
+	}
+	if after.Claim != before.Claim || len(after.Sources) != 1 || after.Sources[0].Hash != hash {
+		t.Fatalf("the failed batch changed an existing claim: %+v", after)
 	}
 }

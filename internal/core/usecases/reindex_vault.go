@@ -152,7 +152,12 @@ func (uc Maintenance) reconcileMeta(ctx context.Context, res ReindexResult, reco
 	if uc.Steps == nil || uc.Atoms == nil || len(records) == 0 {
 		return res
 	}
+	i := 0
 	for hash, rec := range records {
+		i++
+		if i%100 == 1 {
+			uc.progress("meta", i-1, len(records))
+		}
 		if len(rec.Parts) == 0 || rec.Steps.State(entities.StepDistill) == entities.StepSkipped {
 			continue
 		}
@@ -213,6 +218,7 @@ func (uc Maintenance) reconcileMeta(ctx context.Context, res ReindexResult, reco
 			})
 		}
 	}
+	uc.progress("meta", len(records), len(records))
 	return res
 }
 
@@ -256,7 +262,11 @@ func (uc Maintenance) steps(ctx context.Context, res ReindexResult, records map[
 	if uc.Steps == nil || uc.Index == nil || records == nil {
 		return res
 	}
+	i := 0
 	for hash, rec := range records {
+		if i%100 == 0 {
+			uc.progress("steps", i, len(records))
+		}
 		if err := uc.Index.SetSourceSteps(ctx, hash, rec.Steps); err != nil {
 			if uc.Log != nil {
 				uc.Log.Warn("reindex: step state not mirrored", "hash", hash, "err", err)
@@ -300,7 +310,9 @@ func (uc Maintenance) steps(ctx context.Context, res ReindexResult, records map[
 			}
 		}
 		res.Steps++
+		i++
 	}
+	uc.progress("steps", len(records), len(records))
 	return res
 }
 
@@ -382,8 +394,10 @@ func (uc Maintenance) derived(ctx context.Context, res ReindexResult, records ma
 		}
 		res.AtomsRemoved++
 	}
+	const reindexClaimBatch = 500
+	pending := make([]entities.Atom, 0, reindexClaimBatch)
 	for i, a := range atoms {
-		if i%500 == 0 {
+		if i%reindexClaimBatch == 0 {
 			uc.progress("claims", i, len(atoms))
 		}
 		if err := ctx.Err(); err != nil {
@@ -428,6 +442,43 @@ func (uc Maintenance) derived(ctx context.Context, res ReindexResult, records ma
 				res.ProvenancePruned++
 			}
 		}
+		pending = append(pending, a)
+		if len(pending) == reindexClaimBatch {
+			if err := uc.saveAtomBatch(ctx, pending, &res); err != nil {
+				return res, err
+			}
+			pending = pending[:0]
+		}
+	}
+	if err := uc.saveAtomBatch(ctx, pending, &res); err != nil {
+		return res, err
+	}
+	uc.progress("claims", len(atoms), len(atoms))
+	return res, nil
+}
+
+// saveAtomBatch writes one batch of claims through the batched repository. If the batch fails, the
+// claims are retried one at a time: one broken claim must not make the other 499 look unindexed, and
+// the skipped count has to name the claim that actually failed. A cancelled context is NOT a skipped
+// claim: it aborts the rebuild so the watchdog's decision is not reported as a partial success.
+func (uc Maintenance) saveAtomBatch(ctx context.Context, batch []entities.Atom, res *ReindexResult) error {
+	if len(batch) == 0 {
+		return nil
+	}
+	if err := uc.Atoms.SaveAtoms(ctx, batch); err == nil {
+		res.Atoms += len(batch)
+		return nil
+	} else if ctx.Err() != nil {
+		return ctx.Err()
+	} else if !errors.Is(err, types.ErrNotFound) {
+		// A lock, a full disk or a broken statement is not one bad claim. Retrying 500 claims one by
+		// one would only turn a systemic failure into 500 misleading skips and a "successful" rebuild.
+		return err
+	}
+	for _, a := range batch {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if err := uc.Atoms.SaveAtom(ctx, a); err != nil {
 			res.Skipped++
 			if uc.Log != nil {
@@ -440,8 +491,7 @@ func (uc Maintenance) derived(ctx context.Context, res ReindexResult, records ma
 		}
 		res.Atoms++
 	}
-	uc.progress("claims", len(atoms), len(atoms))
-	return res, nil
+	return nil
 }
 
 // clusters rebuilds the association layer FROM ITS RECORDS. The record is the truth of a cluster (its

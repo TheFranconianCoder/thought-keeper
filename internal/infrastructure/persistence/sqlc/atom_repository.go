@@ -38,69 +38,94 @@ func NewAtomRepository(db *sql.DB) *AtomRepository {
 
 // SaveAtom upserts an atom and its provenance in one transaction.
 func (r *AtomRepository) SaveAtom(ctx context.Context, a entities.Atom) error {
+	return r.SaveAtoms(ctx, []entities.Atom{a})
+}
+
+// SaveAtoms upserts a batch of claims in ONE transaction. A full reindex used to call SaveAtom per
+// claim: one transaction, FTS trigger and provenance rewrite each made a 439,000-claim rebuild take
+// hours. The batch keeps the same rules — provenance is resolved BEFORE any row is touched, and a
+// failed lookup rolls everything back — while amortising the transaction over up to 500 claims.
+func (r *AtomRepository) SaveAtoms(ctx context.Context, atoms []entities.Atom) error {
+	if len(atoms) == 0 {
+		return nil
+	}
 	tx, err := r.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	q := r.q.WithTx(tx)
-
-	bodyHash := sha256.Sum256([]byte(a.Body))
-	if err := q.UpsertAtom(ctx, dal.UpsertAtomParams{
-		ID:          a.ID,
-		Topic:       a.Topic,
-		Path:        a.Path,
-		Claim:       a.Claim,
-		Body:        a.Body,
-		Frontmatter: "{}",
-		Type:        string(a.Type),
-		Status:      string(a.Status),
-		BodyHash:    hex.EncodeToString(bodyHash[:]),
-		Size:        int64(len(a.Body)),
-		Mtime:       a.UpdatedAt.UnixMilli(),
-		CreatedAt:   a.CreatedAt.UnixMilli(),
-		UpdatedAt:   a.UpdatedAt.UnixMilli(),
-		IndexedAt:   a.UpdatedAt.UnixMilli(),
-	}); err != nil {
-		return fmt.Errorf("upsert atom: %w", err)
+	if err := saveAtomsTx(ctx, r.q.WithTx(tx), atoms); err != nil {
+		return err
 	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit atoms: %w", err)
+	}
+	return nil
+}
 
-	// Resolve every source hash BEFORE the atom's rows are touched. A lookup that fails
+type atomProvenance struct {
+	sourceID ulid.ULID
+	nodeID   string
+	ocr      int64
+}
+
+func saveAtomsTx(ctx context.Context, q *dal.Queries, atoms []entities.Atom) error {
+	// Resolve every source hash BEFORE the atom rows are touched. A lookup that fails
 	// must never wipe the provenance the atom already has: an atom without provenance is
 	// invisible in its source's claim list and can never be attributed again — that is how
 	// a source ends up showing zero claims while its pages still exist. It is an error, not
 	// a silent skip.
-	type provenance struct {
-		sourceID ulid.ULID
-		nodeID   string
-		ocr      int64
-	}
-	refs := make([]provenance, 0, len(a.Sources))
-	for _, s := range a.Sources {
-		sourceID, err := q.GetSourceIDByHash(ctx, s.Hash)
-		if err != nil {
-			return types.New(
-				"unknown_source",
-				fmt.Sprintf("atom %s cites source %s, which is not in the index", a.ID.String(), s.Hash),
-				types.ErrNotFound,
-			)
+	refs := make([][]atomProvenance, len(atoms))
+	for i, a := range atoms {
+		for _, s := range a.Sources {
+			sourceID, err := q.GetSourceIDByHash(ctx, s.Hash)
+			if err != nil {
+				if errors.Is(err, sql.ErrNoRows) {
+					return types.New(
+						"unknown_source",
+						fmt.Sprintf("atom %s cites source %s, which is not in the index", a.ID.String(), s.Hash),
+						types.ErrNotFound,
+					)
+				}
+				// A lock or a disk error is NOT an unknown source. Wrapping it in ErrNotFound would
+				// make the reindex retry the whole batch claim by claim, mark every one skipped and
+				// report a successful rebuild over a half-written index.
+				return fmt.Errorf("resolve provenance for atom %s: %w", a.ID.String(), err)
+			}
+			refs[i] = append(refs[i], atomProvenance{sourceID: sourceID, nodeID: s.NodeID, ocr: boolInt(s.OCR)})
 		}
-		refs = append(refs, provenance{sourceID: sourceID, nodeID: s.NodeID, ocr: boolInt(s.OCR)})
 	}
 
-	if err := q.DeleteAtomSources(ctx, a.ID); err != nil {
-		return fmt.Errorf("clear sources: %w", err)
-	}
-	for _, ref := range refs {
-		if err := q.InsertAtomSource(ctx, dal.InsertAtomSourceParams{
-			AtomID: a.ID, SourceID: ref.sourceID, NodeID: ref.nodeID, Ocr: ref.ocr,
+	for i, a := range atoms {
+		bodyHash := sha256.Sum256([]byte(a.Body))
+		if err := q.UpsertAtom(ctx, dal.UpsertAtomParams{
+			ID:          a.ID,
+			Topic:       a.Topic,
+			Path:        a.Path,
+			Claim:       a.Claim,
+			Body:        a.Body,
+			Frontmatter: "{}",
+			Type:        string(a.Type),
+			Status:      string(a.Status),
+			BodyHash:    hex.EncodeToString(bodyHash[:]),
+			Size:        int64(len(a.Body)),
+			Mtime:       a.UpdatedAt.UnixMilli(),
+			CreatedAt:   a.CreatedAt.UnixMilli(),
+			UpdatedAt:   a.UpdatedAt.UnixMilli(),
+			IndexedAt:   a.UpdatedAt.UnixMilli(),
 		}); err != nil {
-			return fmt.Errorf("insert source: %w", err)
+			return fmt.Errorf("upsert atom: %w", err)
 		}
-	}
-
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("commit atom: %w", err)
+		if err := q.DeleteAtomSources(ctx, a.ID); err != nil {
+			return fmt.Errorf("clear sources: %w", err)
+		}
+		for _, ref := range refs[i] {
+			if err := q.InsertAtomSource(ctx, dal.InsertAtomSourceParams{
+				AtomID: a.ID, SourceID: ref.sourceID, NodeID: ref.nodeID, Ocr: ref.ocr,
+			}); err != nil {
+				return fmt.Errorf("insert source: %w", err)
+			}
+		}
 	}
 	return nil
 }

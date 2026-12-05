@@ -9,6 +9,7 @@ import (
 
 	"github.com/TheFranconianCoder/thought-keeper/internal/core/entities"
 	"github.com/TheFranconianCoder/thought-keeper/internal/core/usecases/interfaces"
+	"github.com/TheFranconianCoder/thought-keeper/internal/types"
 )
 
 // derivedStore is the file store half the rebuild needs. The embedded interface supplies every
@@ -43,10 +44,12 @@ func (s *derivedStore) Write(_ context.Context, a entities.Atom) (entities.Atom,
 // derivedRepo is the index half: the rows the rebuild reads and the writes it makes.
 type derivedRepo struct {
 	interfaces.AtomRepository
-	rows    []entities.Atom
-	saved   []ulid.ULID
-	deleted []ulid.ULID
-	saveErr error
+	rows          []entities.Atom
+	saved         []ulid.ULID
+	deleted       []ulid.ULID
+	saveErr       error
+	batches       int
+	cancelOnBatch func()
 }
 
 func (r *derivedRepo) AtomAddresses(context.Context) ([]entities.Atom, error) {
@@ -63,6 +66,21 @@ func (r *derivedRepo) SaveAtom(_ context.Context, a entities.Atom) error {
 		return r.saveErr
 	}
 	r.saved = append(r.saved, a.ID)
+	return nil
+}
+
+func (r *derivedRepo) SaveAtoms(_ context.Context, atoms []entities.Atom) error {
+	if r.cancelOnBatch != nil {
+		r.cancelOnBatch()
+		return errors.New("the build was cancelled")
+	}
+	if r.saveErr != nil {
+		return r.saveErr
+	}
+	r.batches++
+	for _, a := range atoms {
+		r.saved = append(r.saved, a.ID)
+	}
 	return nil
 }
 
@@ -173,7 +191,7 @@ func TestDerivedDropsAStaleRowAndKeepsItsFile(t *testing.T) {
 func TestDerivedCountsAnUnindexedAtomAsSkipped(t *testing.T) {
 	a := entities.Atom{ID: ulid.Make(), Claim: "c", Sources: []entities.AtomSource{{Hash: "here"}}}
 	store := &derivedStore{atoms: []entities.Atom{a}}
-	repo := &derivedRepo{saveErr: errors.New("database is locked")}
+	repo := &derivedRepo{saveErr: types.New("unknown_source", "a claim cites a missing source", types.ErrNotFound)}
 	uc := derivedFixture(store, repo)
 
 	res, err := uc.derived(context.Background(), ReindexResult{}, map[string]entities.SourceRecord{"here": {}})
@@ -182,5 +200,58 @@ func TestDerivedCountsAnUnindexedAtomAsSkipped(t *testing.T) {
 	}
 	if res.Skipped != 1 || res.Atoms != 0 {
 		t.Fatalf("res = %+v, want one skipped and no indexed claim", res)
+	}
+}
+
+// TestDerivedAbortsOnASystemicWriteError: a locked database or a full disk is not one bad claim.
+// The rebuild must fail instead of reporting 500 misleading skips and looking successful.
+func TestDerivedAbortsOnASystemicWriteError(t *testing.T) {
+	a := entities.Atom{ID: ulid.Make(), Sources: []entities.AtomSource{{Hash: "here"}}}
+	repo := &derivedRepo{saveErr: errors.New("database is locked")}
+	uc := derivedFixture(&derivedStore{atoms: []entities.Atom{a}}, repo)
+
+	res, err := uc.derived(context.Background(), ReindexResult{}, map[string]entities.SourceRecord{"here": {}})
+	if err == nil {
+		t.Fatal("derived reported success after a systemic write error")
+	}
+	if res.Skipped != 0 || len(repo.saved) != 0 {
+		t.Fatalf("a failed batch was counted as partial work: %+v saved=%d", res, len(repo.saved))
+	}
+}
+
+// TestDerivedAbortsACancelledBatch: a watchdog abort during a batch is an error, never a partial
+// success with every claim in the batch marked skipped.
+func TestDerivedAbortsACancelledBatch(t *testing.T) {
+	a := entities.Atom{ID: ulid.Make(), Sources: []entities.AtomSource{{Hash: "here"}}}
+	ctx, cancel := context.WithCancel(context.Background())
+	repo := &derivedRepo{cancelOnBatch: cancel}
+	uc := derivedFixture(&derivedStore{atoms: []entities.Atom{a}}, repo)
+
+	res, err := uc.derived(ctx, ReindexResult{}, map[string]entities.SourceRecord{"here": {}})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("derived = %v, want context.Canceled", err)
+	}
+	if res.Skipped != 0 || len(repo.saved) != 0 {
+		t.Fatalf("a cancelled batch was counted as partial work: %+v saved=%d", res, len(repo.saved))
+	}
+}
+
+// TestDerivedWritesClaimsInBatches: a 1001-claim rebuild uses three transactions, not 1001. The
+// batched write is what keeps a full reindex of a large vault from taking hours.
+func TestDerivedWritesClaimsInBatches(t *testing.T) {
+	atoms := make([]entities.Atom, 1001)
+	for i := range atoms {
+		atoms[i] = entities.Atom{ID: ulid.Make(), Sources: []entities.AtomSource{{Hash: "here"}}}
+	}
+	repo := &derivedRepo{}
+	uc := derivedFixture(&derivedStore{atoms: atoms}, repo)
+
+	res, err := uc.derived(context.Background(), ReindexResult{}, map[string]entities.SourceRecord{"here": {}})
+	if err != nil {
+		t.Fatalf("derived: %v", err)
+	}
+	if repo.batches != 3 || res.Atoms != len(atoms) || len(repo.saved) != len(atoms) {
+		t.Fatalf("batches=%d atoms=%d saved=%d, want 3 batches and %d claims",
+			repo.batches, res.Atoms, len(repo.saved), len(atoms))
 	}
 }

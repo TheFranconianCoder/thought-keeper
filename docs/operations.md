@@ -286,11 +286,15 @@ given commit.
   index and building the handler is all that runs before the listener; the FTS triggers and index,
   the consistency check and any rebuild run afterwards. The server is up, reads answer from the
   vault, and every mutation is refused with `503 repairing` plus a `Retry-After` until the index is
-  consistent. The repair reports its phase and counts (`repair` in `/status` and `/pipeline`:
-  search index → checking → sources → steps → claims → clusters), so the top bar and the Status lens
+  consistent. A cluster record whose membership rows disagree is repaired in place from its record
+  file after the check finds the disagreement, and the check runs again; only damage that remains
+  leads to a full rebuild (ADR 0013).
+  The repair reports its phase and counts (`repair` in `/status` and `/pipeline`:
+  search index → checking → sources → steps → claims → clusters → meta), so the top bar and the Status lens
   show a progress bar instead of a connection that looks hung. No deadline bounds the pass: a stall
-  watchdog aborts it when it stops making progress, and a partial pass never re-arms parts or deletes
-  a file. The workers that write start only after the repair.
+  watchdog covers the whole start sequence and aborts when the completed count stops rising, and a
+  partial pass never re-arms parts or deletes a file. The workers that write start only after the
+  repair. A full rebuild writes claims in batches of 500 per transaction.
 - **The Status lens's reports are warmed after the start.** The vocabulary health and the duplicate
   scan are full vault reads (hundreds of milliseconds each on a six-figure vault). The start builds
   them in the background — one after the other, so two scans never hold the pool at once — and a
@@ -475,9 +479,9 @@ endpoints (`POST /vocabulary/curate`, `/coarsen`, `/retopic`) and `thought-keepe
 **The rest is automatic.** A finished cluster pass settles itself: dead members are pruned and the
 programmatic findings are refreshed, so that pass has no button of its own. A write that fails there
 fails the pass — a half-pruned layer is returned as an error, never logged and swallowed, because it
-is exactly the disagreement the next start rebuilds the whole index for. The findings are read in
-**Attention**, and `thought-keeper lint` (`POST /lint`) re-runs the programmatic check when a human
-wants a fresh report.
+is exactly the disagreement the next start repairs in place from the record (ADR 0013). The findings
+are read in **Attention**, and `thought-keeper lint` (`POST /lint`) re-runs the programmatic check
+when a human wants a fresh report.
 
 A claim body that quotes bracket syntax is written as inline code by the distill, and the URL address
 of a source is the URL's hash by construction — there is nothing left to migrate.

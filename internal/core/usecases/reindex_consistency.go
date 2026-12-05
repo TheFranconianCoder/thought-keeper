@@ -20,6 +20,9 @@ import (
 // nothing. Such records are counted (stale) and left alone; they are invisible to retrieval, which
 // reads cluster_atoms.
 func (uc Maintenance) NeedsRepair(ctx context.Context) (bool, string, int, error) {
+	if err := ctx.Err(); err != nil {
+		return false, "", 0, err
+	}
 	if uc.ClusterStore == nil || uc.ClusterRepo == nil {
 		return false, "", 0, nil
 	}
@@ -50,7 +53,12 @@ func (uc Maintenance) NeedsRepair(ctx context.Context) (bool, string, int, error
 		rowAtoms[row.ID] = row.Atoms
 	}
 	stale := 0
-	for _, rec := range records {
+	for i, rec := range records {
+		if i%1000 == 0 {
+			if err := ctx.Err(); err != nil {
+				return false, "", stale, err
+			}
+		}
 		want[rec.ID] = true
 		// The members that still exist ARE the record. Dead members are a re-derivation's leftovers.
 		live := make([]ulid.ULID, 0, len(rec.Atoms))

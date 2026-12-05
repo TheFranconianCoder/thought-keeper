@@ -2,6 +2,7 @@ package sqlc
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"testing"
 	"time"
@@ -19,6 +20,78 @@ import (
 // can have — a record with live members but no row, a row with live members but no record, and a
 // membership table that contradicts the text the record still says. A record whose members are all
 // gone is the NORMAL residue of a re-derivation: it is counted as stale, not treated as a rebuild.
+// TestStartupRepairsHonorCancel: the watchdog's context reaches both the consistency check and the
+// local cluster repair; neither may keep running after the start window was aborted.
+func TestStartupRepairsHonorCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, atoms, _, clusterRepo, _ := seedVault(t)
+	uc := usecases.Maintenance{
+		Atoms: atoms, ClusterRepo: clusterRepo, ClusterStore: clusters.New(t.TempDir()),
+	}
+	if _, _, _, err := uc.NeedsRepair(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("NeedsRepair = %v, want context.Canceled", err)
+	}
+	if _, err := uc.RepairClusters(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("RepairClusters = %v, want context.Canceled", err)
+	}
+}
+
+// TestLocalClusterRepairSettlesTheStartupCheck reproduces the live failure: a cluster record whose
+// membership rows disagree makes the start check demand a rebuild. The local repair must settle it
+// with one row rewrite, so the same check passes without reindexing the vault.
+func TestLocalClusterRepairSettlesTheStartupCheck(t *testing.T) {
+	ctx := context.Background()
+	_, atoms, _, clusterRepo, atomID := seedVault(t)
+	fileStore := clusters.New(t.TempDir())
+	before, err := atoms.GetAtom(ctx, atomID)
+	if err != nil {
+		t.Fatalf("get claim: %v", err)
+	}
+	now := time.UnixMilli(1_700_000_000_000).UTC()
+	otherID := ulid.Make()
+	if err := atoms.SaveAtom(ctx, entities.Atom{
+		ID: otherID, Topic: "eng", Claim: "other", Body: "b", Status: entities.AtomActive,
+		Sources: before.Sources, CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatalf("save second claim: %v", err)
+	}
+
+	rec := entities.Cluster{ID: ulid.Make(), Atoms: []ulid.ULID{atomID}, Created: now, Updated: now}
+	if err := fileStore.WriteMeta(ctx, rec); err != nil {
+		t.Fatalf("write record: %v", err)
+	}
+	wrong := rec
+	wrong.Atoms = []ulid.ULID{otherID}
+	if err := clusterRepo.SaveCluster(ctx, wrong); err != nil {
+		t.Fatalf("save wrong membership: %v", err)
+	}
+
+	uc := usecases.Maintenance{Atoms: atoms, ClusterRepo: clusterRepo, ClusterStore: fileStore}
+	if needs, reason, _, err := uc.NeedsRepair(ctx); err != nil || !needs {
+		t.Fatalf("precondition: needs repair = %v, %q, %v", needs, reason, err)
+	}
+	res, err := uc.RepairClusters(ctx)
+	if err != nil {
+		t.Fatalf("local repair: %v", err)
+	}
+	// The seeded vault also holds one cluster row without a record; the local repair removes it
+	// alongside the disagreeing row.
+	if res.Repaired != 1 || res.Removed != 1 {
+		t.Fatalf("repair = %+v, want one membership rewrite and one orphaned row removed", res)
+	}
+	if needs, reason, _, err := uc.NeedsRepair(ctx); err != nil || needs {
+		t.Fatalf("after repair: needs repair = %v, %q, %v", needs, reason, err)
+	}
+	row, err := clusterRepo.GetCluster(ctx, rec.ID)
+	if err != nil {
+		t.Fatalf("get repaired row: %v", err)
+	}
+	if len(row.Atoms) != 1 || row.Atoms[0] != atomID {
+		t.Fatalf("membership = %v, want the record's claim %s", row.Atoms, atomID)
+	}
+}
+
 func TestNeedsRepairDetectsEachInconsistency(t *testing.T) {
 	ctx := context.Background()
 	seed := func(t *testing.T) (ulid.ULID, *AtomRepository, *ClusterRepository, *clusters.Store) {

@@ -89,15 +89,25 @@ type fakeAtomRepo struct {
 }
 
 func (r *fakeAtomRepo) SaveAtom(_ context.Context, a entities.Atom) error {
+	return r.SaveAtoms(context.Background(), []entities.Atom{a})
+}
+
+func (r *fakeAtomRepo) SaveAtoms(_ context.Context, atoms []entities.Atom) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	for i := range r.saved {
-		if r.saved[i].ID == a.ID {
-			r.saved[i] = a
-			return nil
+	for _, a := range atoms {
+		found := false
+		for i := range r.saved {
+			if r.saved[i].ID == a.ID {
+				r.saved[i] = a
+				found = true
+				break
+			}
+		}
+		if !found {
+			r.saved = append(r.saved, a)
 		}
 	}
-	r.saved = append(r.saved, a)
 	return nil
 }
 

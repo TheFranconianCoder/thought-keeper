@@ -99,6 +99,10 @@ func (failingSaveRepo) SaveAtom(context.Context, entities.Atom) error {
 	return errors.New("upsert atom: constraint failed: NOT NULL constraint failed: atoms.slug (1299)")
 }
 
+func (r failingSaveRepo) SaveAtoms(ctx context.Context, atoms []entities.Atom) error {
+	return r.SaveAtom(ctx, entities.Atom{})
+}
+
 // TestFailedAtomWriteLeavesNoFile: the atom FILE is written first (it is the source of truth) and the
 // index row second. A write that cannot be recorded must not leave the file behind — an atom the index
 // never saw is an orphan, invisible to every page, every count and every cleanup, and a model that

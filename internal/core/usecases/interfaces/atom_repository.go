@@ -11,6 +11,10 @@ import (
 // AtomRepository is the derived index for atoms.
 type AtomRepository interface {
 	SaveAtom(ctx context.Context, a entities.Atom) error
+	// SaveAtoms upserts a batch of claims in ONE transaction. Provenance is resolved for the whole
+	// batch before any row is touched; a failed lookup rolls the batch back. It is the write path a
+	// full reindex uses: one transaction per claim made a 439,000-claim rebuild take hours.
+	SaveAtoms(ctx context.Context, atoms []entities.Atom) error
 	// RenameAtomTopics rewrites the topic of exactly these claims, in ONE transaction. A rename
 	// changes neither the claim's text nor its provenance, so the topic column is all the index has
 	// to record. SaveAtom would open a transaction and rewrite the provenance for every claim — that

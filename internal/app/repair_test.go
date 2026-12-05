@@ -2,6 +2,7 @@ package app
 
 import (
 	"testing"
+	"time"
 )
 
 // TestRepairStateIsReported: the start marks the rebuild before the server accepts its first
@@ -33,5 +34,40 @@ func TestRepairStateIsReported(t *testing.T) {
 	a.endRepair()
 	if a.Repairing() || a.repairStatus() != nil {
 		t.Fatal("endRepair left the rebuild active")
+	}
+}
+
+// TestRepairProgressOnlyResetsOnRealProgress: a heartbeat at the same count must not keep a hung
+// pass alive. Only the phase moving or done rising counts as work completed.
+func TestRepairProgressOnlyResetsOnRealProgress(t *testing.T) {
+	a := &App{}
+	a.beginRepair()
+	a.RepairProgress("claims", 100, 1000)
+	first := a.repairLast
+
+	time.Sleep(time.Millisecond)
+	a.RepairProgress("claims", 100, 1000)
+	if !a.repairLast.Equal(first) {
+		t.Fatal("a repeated count reset the stall timer")
+	}
+
+	a.RepairProgress("claims", 101, 1000)
+	if !a.repairLast.After(first) {
+		t.Fatal("a higher count did not reset the stall timer")
+	}
+}
+
+// TestRepairStallWatchesTheWholeWindow: an old last-progress instant trips the watchdog; a real
+// progress report clears it again.
+func TestRepairStallWatchesTheWholeWindow(t *testing.T) {
+	a := &App{}
+	a.beginRepair()
+	a.repairLast = time.Now().Add(-repairStallTimeout - time.Second)
+	if !a.repairStalled() {
+		t.Fatal("a stalled repair was not detected")
+	}
+	a.RepairProgress("claims", 1, 10)
+	if a.repairStalled() {
+		t.Fatal("a progress report did not clear the stall")
 	}
 }
