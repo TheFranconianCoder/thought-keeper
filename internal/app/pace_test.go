@@ -58,19 +58,19 @@ func throughAllSteps() entities.SourceRecord {
 	}
 }
 
-// TestPumpTakesOneSourcePerGap: with the pace on, a pass claims ONE source, and the next source
-// waits for the next turn — even though the pump visits both.
-func TestPumpTakesOneSourcePerGap(t *testing.T) {
+// TestPumpQueuesOutlinesWithoutSpendingTheTurn: the update gap paces INTAKE, not the follow-up steps
+// of a source already in the vault. Two captured sources whose outlines are owed are both queued in
+// one pass, and the intake turn is still free for the next fetch.
+func TestPumpQueuesOutlinesWithoutSpendingTheTurn(t *testing.T) {
 	recs := barrierSteps{"aaaa": awaitingOutline(), "bbbb": awaitingOutline()}
 	a := paceApp(t, "1h", recs)
 
 	a.pumpOnce("test")
-	if got := len(a.treeQueue); got != 1 {
-		t.Fatalf("the pass queued %d outlines, want 1", got)
+	if got := len(a.treeQueue); got != 2 {
+		t.Fatalf("the pass queued %d outlines, want both", got)
 	}
-	a.pumpOnce("test")
-	if got := len(a.treeQueue); got != 1 {
-		t.Fatalf("a second pass took another source in: %d outlines queued", got)
+	if !a.takeAdmission() {
+		t.Fatal("an outline without a fetch spent the intake turn")
 	}
 }
 

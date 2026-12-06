@@ -9,10 +9,11 @@ import (
 
 // The update path's pace. Every automatic source — a due refresh, a page a sitemap, feed or listing
 // declared, a wiki page's link, a feed's own copy, an inbox drop — is TAKEN IN at most once per
-// capture.refresh_min_gap. Taking a source in pays for its fetch AND its document steps (capture,
-// outline, distill, including the continuation runs of a long document); the next source waits for
-// the next turn. A human's own action — an add, a paste, the Refresh button, a run, a reset, a
-// manual capture — is not paced and does not spend the turn: it is simply booked.
+// capture.refresh_min_gap. Taking a source in pays for its fetch; the next source waits for the next
+// turn. The document steps that follow (capture, outline, distill, including the continuation runs of
+// a long document) do NOT spend another turn: once a source is in the vault, its derivation is
+// queued at worker speed. A human's own action — an add, a paste, the Refresh button, a run, a reset,
+// a manual capture — is not paced and does not spend the turn: it is simply booked.
 //
 // Two callers share the turn: the fetch worker (one automatic fetch) and the pump (a source that has
 // no fetch of its own). The pump never blocks on it — the sources already taken in still need their

@@ -39,10 +39,11 @@ func TestPumpLaterMarksTheTurnOwed(t *testing.T) {
 	}
 }
 
-// TestRequeueQueuedURLsAfterRestart: a queued link's promise lives only in memory. If the process
-// restarts, the record still says capture is pending while no fetch will ever run, and that one
-// source holds the whole vault's capture barrier. The startup sweep must re-enqueue it.
-func TestRequeueQueuedURLsAfterRestart(t *testing.T) {
+// TestRestorePendingCapturesAfterRestart: a queued link's promise lives only in memory. If the
+// process restarts, the record still says capture is pending while no fetch will ever run, and that
+// one source holds the whole vault's capture barrier. The startup sweep re-enqueues it from the
+// record, without depending on the detail string the previous process happened to write.
+func TestRestorePendingCapturesAfterRestart(t *testing.T) {
 	a := stalledApp()
 	a.urlPending = map[string]bool{}
 	a.autoURLQueue = make(chan urlJob, 4)
@@ -50,11 +51,11 @@ func TestRequeueQueuedURLsAfterRestart(t *testing.T) {
 	record := entities.SourceRecord{
 		Identity: entities.SourceIdentity{Kind: entities.SourceKindURL, URL: rawURL, Origin: entities.RSSOrigin},
 		Steps: entities.NewStepSet().With(entities.StepCapture, entities.StepStatus{
-			State: entities.StepPending, Detail: "queued: the link is fetched in the background",
+			State: entities.StepPending, Detail: "snapshot changed — outline rebuilt",
 		}),
 	}
 
-	a.requeueQueuedURLs(map[string]entities.SourceRecord{entities.URLHash(rawURL): record})
+	a.restorePendingCaptures(map[string]entities.SourceRecord{entities.URLHash(rawURL): record})
 
 	select {
 	case job := <-a.autoURLQueue:

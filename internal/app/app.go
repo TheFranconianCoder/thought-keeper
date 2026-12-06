@@ -834,19 +834,15 @@ func (a *App) pumpOnce(reason string) {
 				a.enqueueCapture(hash)
 			case entities.StepOutline:
 				// The barrier was checked above, for the whole pass: re-asking per source would turn
-				// one pass into one vault scan per source.
+				// one pass into one vault scan per source. The update turn paces INTAKE, not the
+				// follow-up steps of a source already in the vault: an outline that waits for a turn
+				// behind a scheduled refresh can stay pending for hours.
 				if a.treeRunning(hash) {
-					continue
-				}
-				if !a.admitSourceForStep(hash, &deferred) {
 					continue
 				}
 				a.queueTree(hash)
 			case entities.StepDistill:
 				if claimed >= window || a.needsAttention(hash) || a.distillRunning(hash) {
-					continue
-				}
-				if !a.admitSourceForStep(hash, &deferred) {
 					continue
 				}
 				if a.autoDistill(hash) {
@@ -5044,7 +5040,7 @@ func (a *App) startupSweep() {
 					}
 				}
 			}
-			a.requeueQueuedURLs(recs)
+			a.restorePendingCaptures(recs)
 		}
 	}
 	// Everything that QUEUES A RUN waits a moment. A start that immediately begins deriving, outlining
@@ -5062,23 +5058,19 @@ func (a *App) startupSweep() {
 	a.pumpPipeline("startup")
 }
 
-// requeueQueuedURLs restores the fetches promised before a restart. A queued link has a source row and
-// a `capture: pending` record saying the fetch happens in the background — but the queue itself lives
-// only in memory. After a restart that promise is gone while the record still claims the source is
-// being fetched, so the capture step never completes for it and the GLOBAL barrier stops there: no
-// outline or distill runs for the whole vault. Re-enqueue the ones still waiting.
-func (a *App) requeueQueuedURLs(records map[string]entities.SourceRecord) {
+// restorePendingCaptures rebuilds the capture work from the RECORDS. The queues live only in memory,
+// so a restart turns every "queued" or "snapshot changed" promise into a lie: the record still says
+// pending while nothing will ever run. One such source holds the global capture barrier, and no
+// outline or distill runs for the whole vault. The record is the truth and the queue is the cache: at
+// start, every source whose capture is still pending is queued again, whatever its detail says.
+func (a *App) restorePendingCaptures(records map[string]entities.SourceRecord) {
 	queued := 0
 	for hash, rec := range records {
 		st, ok := rec.Steps[entities.StepCapture]
 		if !ok || st.State != entities.StepPending {
 			continue
 		}
-		switch st.Detail {
-		case "queued: the link is fetched in the background":
-			if rec.Identity.URL == "" {
-				continue
-			}
+		if rec.Identity.Kind == entities.SourceKindURL && rec.Identity.URL != "" {
 			if a.enqueueURL(urlJob{
 				URL:        rec.Identity.URL,
 				Origin:     rec.Identity.Origin,
@@ -5087,12 +5079,12 @@ func (a *App) requeueQueuedURLs(records map[string]entities.SourceRecord) {
 			}) {
 				queued++
 			}
-		case "wiki page changed":
-			// A wiki save re-arms capture locally. A restart can lose that queued pass just as it
-			// loses a URL job; one pending capture is enough to stop the whole vault at the barrier.
-			a.enqueueCapture(hash)
-			queued++
+			continue
 		}
+		// A local capture (a wiki save, a PDF, an EPUB, a text file): no fetch, just the document
+		// worker's queued pass.
+		a.enqueueCapture(hash)
+		queued++
 	}
 	if queued > 0 {
 		a.log.Info("startup: re-queued capture work left waiting by a restart", "sources", queued)

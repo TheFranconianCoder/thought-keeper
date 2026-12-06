@@ -406,14 +406,15 @@ given commit.
   (`url_checked_at`), so restarting the app neither postpones nor doubles a refresh. The **pace** of
   the whole update path is `capture.refresh_min_gap` (default `1m`): one source is taken in per gap —
   a due check (the one that has waited longest), a page a sitemap, feed or listing declared, a wiki
-  page's link, a feed's own copy, an inbox drop — and that source's fetch plus its document steps
-  (capture, outline, distill, including a long document's continuation runs) belong to that turn. A
+  page's link, a feed's own copy, an inbox drop — and that source's fetch belongs to that turn. Its
+  document steps (capture, outline, distill, including a long document's continuation runs) do NOT
+  spend another turn: once a source is in the vault, its derivation is queued at worker speed. A
   sweep over N sources therefore takes N × gap (empty or `0s` restores the burst: every source at
   once). A pipeline pass that is waiting for a turn gets it: the paced refresh yields instead of
   spending every turn on itself while already-captured sources wait for their outline or distill.
-  The fetch queue is memory, not a record: on start the app re-enqueues every source whose
-  capture is still `pending` with the "queued" detail, because an orphaned promise would otherwise
-  hold the global capture barrier and stop outline and distill for the whole vault. A manual action — `POST /api/v1/refresh-urls`, the **Refresh** button
+  The fetch queue is memory, not a record: on start the app re-derives every pending capture from the
+  source record, whatever detail the previous process wrote. An orphaned promise would otherwise hold
+  the global capture barrier and stop outline and distill for the whole vault. A manual action — `POST /api/v1/refresh-urls`, the **Refresh** button
   (`POST /api/v1/sources/{hash}/refresh`), a single add, a pasted batch, a run, a reset — is not paced
   and acts at once; the Refresh button still checks ONE source now, under the exclusive side of the
   gate: it replaces the snapshot and resets the derivation, so
