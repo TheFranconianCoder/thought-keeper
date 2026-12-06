@@ -326,7 +326,10 @@ type URLs struct {
 	Convert interfaces.HTMLConverter
 	// Render is the OPTIONAL local browser. When it is set, every page is also loaded in it and the
 	// richer reading wins; nil keeps the plain HTTP response as the only source of text.
-	Render       interfaces.Renderer
+	Render interfaces.Renderer
+	// SkipRender is set for the reader's listing confirmation: the page was already read once, so
+	// the second add must not pay for another browser render of the same URL.
+	SkipRender   bool
 	Links        interfaces.LinkExtractor
 	Store        interfaces.SourceStore
 	Index        interfaces.IndexRepository
@@ -379,6 +382,32 @@ func (uc URLs) execute(ctx context.Context, rawURL string, force, manual bool, l
 	rawURL = strings.TrimSpace(rawURL)
 	if rawURL == "" {
 		return partialentities.PartialSource{}, types.New("invalid_url", "url is required", types.ErrInvalidURL)
+	}
+	if listingChoice == ListingConfirm {
+		// The reader already answered. Reuse the cards the first read recorded: no second fetch,
+		// no second render of the same URL.
+		hash := entities.URLHash(rawURL)
+		if uc.Steps != nil {
+			if items, next, cErr := uc.Steps.ListingCandidates(hash); cErr == nil && len(items) > 0 {
+				existing, known := uc.sourceByURL(ctx, rawURL)
+				res := listing.Result{Items: make([]listing.Item, 0, len(items)), Next: next}
+				for _, it := range items {
+					res.Items = append(res.Items, listing.Item{URL: it.URL, Title: it.Title, Date: it.Date})
+				}
+				page := interfaces.FetchedPage{Status: 200, ContentType: "text/markdown", FinalURL: rawURL}
+				title := ""
+				if known {
+					title = existing.Title
+					if existing.URLStatus > 0 {
+						page.Status = existing.URLStatus
+					}
+				}
+				return uc.storeListing(ctx, rawURL, page, res, title, existing, known)
+			}
+		}
+		// An older vault has no recorded offer: read the plain response, but do not render again.
+		uc.SkipRender = true
+		listingChoice = ListingYes
 	}
 	// A snapshot the HUMAN attached is not fetched again. The page is behind a wall, and whatever the
 	// fetch answered could only replace the article with the gate — a login page is not a correction.
@@ -508,7 +537,13 @@ func (uc URLs) execute(ctx context.Context, rawURL string, force, manual bool, l
 	// never a verdict.
 	var detected listing.Result
 	if manual && listingChoice != ListingNo && uc.Links != nil && looksLikeHTML(page.ContentType) {
-		res, detectErr := uc.listingResult(ctx, rd.HTML, rawURL)
+		// Detect on the plain response first. The rendered DOM is only needed for a JavaScript
+		// archive whose cards do not exist in the HTTP body — and chooseReading may already have
+		// produced it, so re-reading rd.HTML costs no second render.
+		res, detectErr := uc.listingResult(ctx, page.Body, rawURL)
+		if detectErr == nil && len(res.Items) == 0 && !uc.SkipRender && len(rd.HTML) > 0 {
+			res, detectErr = uc.listingResult(ctx, rd.HTML, rawURL)
+		}
 		switch {
 		case detectErr != nil:
 			if uc.Log != nil {
@@ -534,6 +569,9 @@ func (uc URLs) execute(ctx context.Context, rawURL string, force, manual bool, l
 			// that is about to become a list must not be distilled into claims about its own titles
 			// while the reader decides. A NEW page is therefore kept as a collected link.
 			detected = res
+			// Keep the offer in the record: the reader's confirmation reuses it instead of fetching
+			// and rendering this page again.
+			recordListingCandidates(ctx, uc.Steps, entities.URLHash(rawURL), detected.Items, detected.Next)
 			if !known {
 				bookmark = true
 			}
@@ -2454,7 +2492,7 @@ func (uc URLs) chooseReading(ctx context.Context, rawURL string, page interfaces
 	}
 	best := reading{Conv: plain, Status: page.Status, FinalURL: page.FinalURL, HTML: page.Body}
 	bestChars := utf8.RuneCountInString(strings.TrimSpace(plain.Markdown))
-	if uc.Render == nil || !looksLikeHTML(page.ContentType) {
+	if uc.SkipRender || uc.Render == nil || !looksLikeHTML(page.ContentType) {
 		return best, nil
 	}
 	rendered, renderErr := uc.Render.Render(ctx, rawURL)

@@ -12,9 +12,13 @@ import (
 type sequenceGateway struct {
 	answers []string
 	calls   int
+	OnCall  func()
 }
 
 func (g *sequenceGateway) Complete(_ context.Context, _ interfaces.AgentRequest) (interfaces.AgentResponse, error) {
+	if g.OnCall != nil {
+		g.OnCall()
+	}
 	if g.calls >= len(g.answers) {
 		return interfaces.AgentResponse{}, fmt.Errorf("unexpected extra call")
 	}

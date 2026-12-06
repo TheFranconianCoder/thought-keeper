@@ -35,6 +35,9 @@ const (
 	ListingAuto ListingChoice = iota
 	// ListingYes turns the page into a listing (the human confirmed it, or the API forced it).
 	ListingYes
+	// ListingConfirm is the reader's second answer: the cards were already detected on the first
+	// add, so this path reuses the plain response and does not render the page a second time.
+	ListingConfirm
 	// ListingNo never treats the page as a listing.
 	ListingNo
 )

@@ -74,6 +74,15 @@ func IsSidecar(name string) bool {
 	return slices.Contains(SidecarSuffixes(), name)
 }
 
+// ListingCandidate is one article card as it was detected. The listing package's Item carries the
+// same fields, but entities cannot import it (the package imports entities), so this is the neutral
+// record shape and the use case converts it.
+type ListingCandidate struct {
+	URL   string
+	Title string
+	Date  string
+}
+
 // SourceRecord is what a source's <hash>.meta file holds about its DOCUMENT steps: the state of
 // capture, outline and distill, the title, and the record of the PARTS behind the distill step.
 //
@@ -100,6 +109,11 @@ type SourceRecord struct {
 	// ImportedAt is when the source ARRIVED. It is a RECORD like ChangedAt: the index is a cache, and
 	// a reindex must not restamp the whole vault as new when index.db is rebuilt from the files.
 	ImportedAt time.Time
+	// ListingItems are the article cards the first read detected, and ListingNext the pager it
+	// declared. They are a RECORD so the reader's confirmation can turn the page into a listing
+	// without fetching and rendering the same URL a second time.
+	ListingItems []ListingCandidate
+	ListingNext  string
 	// Tags are the HUMAN's labels for the source (the source-tags vocabulary observes them). They are
 	// a record like the title: deleting the source deletes them, and a reindex reads them back.
 	Tags []string

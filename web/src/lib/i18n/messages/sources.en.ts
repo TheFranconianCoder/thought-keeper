@@ -136,6 +136,7 @@ export const sourcesEn: Record<string, string> = {
   'sources.job.query': 'ask',
   'sources.job.lint': 'lint',
   'sources.job.vocabulary': 'curate names',
+  'sources.job.vocabularyShelf': 'file names onto the shelf',
   'sources.job.reindex': 'reindex',
   'sources.job.reconcile': 'reconcile',
   'sources.job.rebuildTrees': 'rebuild outlines',

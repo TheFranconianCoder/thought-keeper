@@ -137,6 +137,7 @@ export const sourcesDe: Record<string, string> = {
   'sources.job.query': 'fragen',
   'sources.job.lint': 'prüfen',
   'sources.job.vocabulary': 'Namen kuratieren',
+  'sources.job.vocabularyShelf': 'Namen auf das Regal verteilen',
   'sources.job.reindex': 'neu indizieren',
   'sources.job.reconcile': 'abgleichen',
   'sources.job.rebuildTrees': 'Gliederungen neu aufbauen',

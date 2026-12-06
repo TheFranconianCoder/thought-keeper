@@ -38,6 +38,9 @@ type Claims struct {
 	// in flight and returns, so the exclusive gate goes back to the document steps. Zero means the
 	// run's own ceiling (a manual press).
 	Budget time.Duration
+	// ApplyGate takes the exclusive vault gate for ONE apply batch. The questions themselves run
+	// outside it: a model call must never block every other vault write.
+	ApplyGate func(ctx context.Context, fn func(context.Context) error) error
 }
 
 // AtomLister lists the claims of one topic. A handler holds this value; nil means the feature is not

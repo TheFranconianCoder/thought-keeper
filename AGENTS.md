@@ -53,7 +53,8 @@ button), with an Attention badge and a connection mark on Status. **The assistan
 and is not one of the lenses: it is how the app is driven from outside a click. It is a **navigator**,
 not a chat: a command resolves to a lens, a filter and a materialized set, and every open window
 follows the address it hands out. A question that asks which items exist is still a list; only a
-prose question goes to Ask. Time means arrival (source), creation (claim) or last edit (wiki page); a
+prose question goes to Ask. Time means arrival (source), creation (claim) or last edit (wiki page);
+a derived tag write or vocabulary rename is metadata and never moves a wiki page's edit date. A
 source also carries the date it declares for itself (a feed item, the page's metadata, a date under
 its title, a wiki page's edit), which is shown beside the arrival but never orders the vault. The
 **Sources list orders by activity**: the arrival, or the last time the page's readable content

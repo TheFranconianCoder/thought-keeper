@@ -124,6 +124,14 @@ func (f *fakeSteps) SetPublished(hash string, at time.Time, from string) error {
 	return nil
 }
 
+func (f *fakeSteps) SetListingCandidates(context.Context, string, []entities.ListingCandidate, string) error {
+	return nil
+}
+
+func (f *fakeSteps) ListingCandidates(string) ([]entities.ListingCandidate, string, error) {
+	return nil, "", nil
+}
+
 func (f *fakeSteps) SetImported(_ context.Context, hash string, at time.Time) error {
 	if f.imported == nil {
 		f.imported = map[string]time.Time{}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -157,6 +158,50 @@ func TestCoarsenReportsWhatItFiled(t *testing.T) {
 	// Three questions in a row that map nothing end the pass: a fourth ask would be pointless.
 	if gw.calls != 4 {
 		t.Errorf("model calls = %d, want 4 (one filing, then the stop)", gw.calls)
+	}
+}
+
+// TestCoarsenAsksOutsideTheGate: a model call must never hold the exclusive vault gate. ApplyGate is
+// for the short apply batch only; the gateway checks it is not held while it answers.
+func TestCoarsenAsksOutsideTheGate(t *testing.T) {
+	ctx := context.Background()
+	catalog := map[string]int{"shelf-a": 50, "shelf-b": 40, "shelf-c": 30}
+	for i := 1; i <= 160; i++ {
+		catalog[fmt.Sprintf("tail-%03d", i)] = 1
+	}
+	atoms := newCoarsenAtoms(catalog)
+	store := newShelfVocab()
+	store.v[entities.VocabularyTopics] = entities.Vocabulary{
+		Namespace: entities.VocabularyTopics, Absorbed: map[string]string{},
+		BroadTokens: []string{"tail", "shelf"},
+	}
+	var held atomic.Bool
+	var callsOutsideGate atomic.Int32
+	gw := &sequenceGateway{
+		answers: []string{`{"mapping":{"tail-001":"shelf-a"}}`, `{"mapping":{}}`, `{"mapping":{}}`, `{"mapping":{}}`},
+		OnCall: func() {
+			if !held.Load() {
+				callsOutsideGate.Add(1)
+			}
+		},
+	}
+	uc := coarsenFixture(atoms, store, gw, 3)
+	var applies atomic.Int32
+	uc.ApplyGate = func(ctx context.Context, fn func(context.Context) error) error {
+		applies.Add(1)
+		held.Store(true)
+		defer held.Store(false)
+		return fn(ctx)
+	}
+
+	if _, err := uc.Coarsen(ctx, ulid.Make()); err != nil {
+		t.Fatalf("coarsen: %v", err)
+	}
+	if callsOutsideGate.Load() == 0 {
+		t.Fatal("every model call ran under the exclusive gate — it would block other vault writes")
+	}
+	if applies.Load() == 0 {
+		t.Fatal("ApplyGate was never used — the pass would write outside the gate")
 	}
 }
 

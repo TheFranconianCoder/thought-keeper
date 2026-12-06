@@ -71,7 +71,7 @@ func (h AddHandler) Post(w http.ResponseWriter, r *http.Request) {
 		if req.Listing != nil {
 			choice = usecases.ListingNo
 			if *req.Listing {
-				choice = usecases.ListingYes
+				choice = usecases.ListingConfirm
 			}
 		}
 		src, err := h.URLManual(r.Context(), url, req.Bookmark, choice)

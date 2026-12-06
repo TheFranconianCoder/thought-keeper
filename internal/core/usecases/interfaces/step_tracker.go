@@ -43,6 +43,12 @@ type StepTracker interface {
 	// SetImported records the source's ARRIVAL once. It survives an index rebuild, so a restore
 	// without index.db does not mark every source as new. A later write never moves it.
 	SetImported(ctx context.Context, hash string, at time.Time) error
+	// SetListingCandidates records the article cards a page's first read found, so the reader's
+	// confirmation can turn it into a listing without fetching and rendering it again.
+	SetListingCandidates(ctx context.Context, hash string, items []entities.ListingCandidate, next string) error
+	// ListingCandidates reads the recorded offer. An empty result means nothing was detected (or the
+	// source predates the record), so the caller must read the page again.
+	ListingCandidates(hash string) ([]entities.ListingCandidate, string, error)
 	// SetIdentity records what a source IS — its original kind, the URL it was fetched from, whether
 	// it is a collected link, its detected language and the name it came in under. The object's file
 	// name cannot carry the kind any more (a URL snapshot and a Markdown source are both <hash>.md),

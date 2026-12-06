@@ -111,7 +111,9 @@ func (t *Tracker) Records() (map[string]entities.SourceRecord, error) {
 			Steps: rec.Steps, Title: strings.TrimSpace(rec.Title), Tags: rec.Tags,
 			PublishedAt: unixOrZero(rec.PublishedAt), PublishedFrom: rec.PublishedFrom,
 			ChangedAt: unixOrZero(rec.ChangedAt), ImportedAt: unixOrZero(rec.ImportedAt),
-			AutoTags: rec.AutoTags, AutoTagsAt: unixOrZero(rec.AutoTagsAt), Parts: rec.Parts,
+			ListingItems: append([]entities.ListingCandidate(nil), rec.ListingItems...),
+			ListingNext:  rec.ListingNext,
+			AutoTags:     rec.AutoTags, AutoTagsAt: unixOrZero(rec.AutoTagsAt), Parts: rec.Parts,
 			FavoriteAt:      unixOrZero(rec.FavoriteAt),
 			ReadLaterAt:     unixOrZero(rec.ReadLaterAt),
 			ReadLaterDoneAt: unixOrZero(rec.ReadLaterDoneAt),
@@ -492,13 +494,46 @@ func (t *Tracker) SetImported(_ context.Context, hash string, at time.Time) erro
 	if t == nil || t.Meta == nil || at.IsZero() {
 		return nil
 	}
-	_, err := t.Meta.Update(hash, func(rec *Record) error {
+	rec, err := t.Meta.Read(hash)
+	if err != nil {
+		return err
+	}
+	if rec.ImportedAt != 0 {
+		return nil
+	}
+	_, err = t.Meta.Update(hash, func(rec *Record) error {
 		if rec.ImportedAt == 0 {
 			rec.ImportedAt = unixMillis(at)
 		}
 		return nil
 	})
 	return err
+}
+
+// SetListingCandidates records the offer the first read made. Re-recording an empty offer clears a
+// stale one: a page whose cards disappeared must not offer them again.
+func (t *Tracker) SetListingCandidates(_ context.Context, hash string, items []entities.ListingCandidate, next string) error {
+	if t == nil || t.Meta == nil {
+		return nil
+	}
+	_, err := t.Meta.Update(hash, func(rec *Record) error {
+		rec.ListingItems = append([]entities.ListingCandidate(nil), items...)
+		rec.ListingNext = next
+		return nil
+	})
+	return err
+}
+
+// ListingCandidates reads the recorded offer from the source's record.
+func (t *Tracker) ListingCandidates(hash string) ([]entities.ListingCandidate, string, error) {
+	if t == nil || t.Meta == nil {
+		return nil, "", nil
+	}
+	rec, err := t.Meta.Read(hash)
+	if err != nil {
+		return nil, "", err
+	}
+	return append([]entities.ListingCandidate(nil), rec.ListingItems...), rec.ListingNext, nil
 }
 
 // SetChanged records the time a URL snapshot's readable content actually changed. It is written

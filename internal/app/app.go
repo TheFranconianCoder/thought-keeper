@@ -2339,6 +2339,15 @@ func (a *App) beginMaintenance(label, target string) (ulid.ULID, func()) {
 	}
 }
 
+// vocabularyApplyGate is the ApplyGate for the automatic vocabulary passes. The pass asks the model
+// OUTSIDE the gate and takes it only for the short apply batch — holding it for the whole pass made
+// every other vault write wait on a model call.
+func (a *App) vocabularyApplyGate(ctx context.Context, fn func(context.Context) error) error {
+	a.gate.Lock()
+	defer a.gate.Unlock()
+	return fn(ctx)
+}
+
 // ExclusiveWrite runs a maintenance pass that writes the vault inside the exclusive gate: it waits for
 // the document steps and the cluster pass like any other vault write, and it is listed as a JOB while
 // it waits.
@@ -3805,20 +3814,16 @@ func (a *App) runOne(job runJob) {
 				a.vocabLast = time.Now()
 				a.vocabMu.Unlock()
 			}()
-			a.markMaintWaiting(job.runID, a.gateHolderReason("the topic repair rewrites claim labels"))
-			a.log.Info("retopic: waiting for the gate", "run", run)
-			a.gate.Lock()
 			a.markRunRunning(job.runID)
-			a.log.Info("retopic: gate acquired", "run", run)
 			a.setMaintDetail(job.runID, "re-deriving the claims")
 			runCtx, runCancel := a.runContextFor(entities.RunVocabulary)
 			uc := a.deps().RebranchClaims
 			uc.Budget = job.budget
+			uc.ApplyGate = a.vocabularyApplyGate
 			uc.OnPhase = func(phase string) { a.setMaintDetail(job.runID, phase) }
 			a.publish("run", map[string]any{"run_id": run, "op": string(job.op), "step": string(job.step), "status": "running"})
 			res, err := uc.Rebranch(runCtx, job.runID)
 			runCancel()
-			a.gate.Unlock()
 			if err != nil {
 				if reopen, deferred := windowDeferralOf(err); deferred {
 					// The labels this pass wrote stay; the rest is for the next press.
@@ -3854,10 +3859,6 @@ func (a *App) runOne(job runJob) {
 			if job.namespace != "" {
 				namespaces = []entities.VocabularyNamespace{job.namespace}
 			}
-			a.markMaintWaiting(job.runID, a.gateHolderReason("the coarsening rewrites claim names"))
-			a.log.Info("vocabulary: waiting for the gate", "run", run)
-			a.gate.Lock()
-			defer a.gate.Unlock()
 			a.markRunRunning(job.runID)
 			a.log.Info("vocabulary: coarsening", "run", run, "namespaces", len(namespaces))
 			lines := make([]string, 0, len(namespaces))
@@ -3870,9 +3871,7 @@ func (a *App) runOne(job runJob) {
 				// owner for the whole run ceiling: it stops asking when it is spent, applies what is
 				// already in flight and returns, and the next automatic pass continues.
 				uc.Budget = job.budget
-				uc.ApplyGate = func(ctx context.Context, fn func(context.Context) error) error {
-					return fn(ctx)
-				}
+				uc.ApplyGate = a.vocabularyApplyGate
 				uc.OnPhase = func(phase string) { a.setMaintDetail(job.runID, string(ns)+" · "+phase) }
 				r, cErr := uc.Coarsen(ctx, job.runID)
 				lines = append(lines, fmt.Sprintf("%s: shelf %d, %d families merged, %d asked, %d filed, %d judged, %d left",

@@ -302,7 +302,9 @@ given commit.
   waits for a scan.
 - **One gate.** Document steps take the SHARED side of one `sync.RWMutex` (including the outline);
   the cluster step, a vocabulary curation or coarsening, a reset, a delete and every synchronous vault writer take
-  it EXCLUSIVELY. A waiting writer blocks new readers. **Ask is never gated.**
+  it EXCLUSIVELY for its short write batch. The automatic coarsening and retopic passes ask the model
+  OUTSIDE the gate and take it only per apply batch, so a slow model cannot block other vault writes.
+  A waiting writer blocks new readers. **Ask is never gated.**
 - **The barrier is enforced.** `capture` must be complete (or skipped) for every source before any
   outline starts; every outline before any distill; every distill before `cluster`. The rule is one
   function (`entities.StepSet.Ready`) and the scheduler (`App.pumpPipeline`); the workers re-check

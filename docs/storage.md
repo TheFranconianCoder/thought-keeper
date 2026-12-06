@@ -63,7 +63,7 @@ file — to fall back. It is a **record**: version it with the vault.
 | Sidecar | belongs to | holds | kind |
 | --- | --- | --- | --- |
 | `<hash>.capture.md` | a source whose bytes are not readable (a PDF, an EPUB) or a wiki page representation | the content as readable Markdown | **cache** — re-derivable (`capture`) |
-| `<hash>.meta` | a source | what the source **is** (kind, language, URL, identity), its title, **the date it declares for itself and the layer that found it**, **the arrival (`imported_at`)**, **the last time its readable content materially changed**, **human tags**, **auto tags** and when they were derived, the reader's **favorite** and **read-later** marks, the state of capture/outline/distill and the part records | **record** — the file IS the truth |
+| `<hash>.meta` | a source | what the source **is** (kind, language, URL, identity), its title, **the date it declares for itself and the layer that found it**, **the arrival (`imported_at`)**, **a detected listing's article cards and pager (`listing_items`, `listing_next`)**, **the last time its readable content materially changed**, **human tags**, **auto tags** and when they were derived, the reader's **favorite** and **read-later** marks, the state of capture/outline/distill and the part records | **record** — the file IS the truth |
 | `<hash>.outline` | a source | the node tree with references into the readable text, and two hashes per node: the exact text and a whitespace-normalized one (the rebuild tolerance) | **cache** — re-derivable (`rebuild-trees`) |
 | `<hash>.summary.md` | a source | its **overview**, written from the claims after a complete distill | **cache** — regenerated from the claims (a model writes it, so not byte-identical) |
 | `<hash>.changes.md` | a source | the LAST change of a URL page: the time, the title before and after, and a unified diff of the readable body | **record** — the old bytes are gone, so it cannot be rebuilt |
@@ -438,9 +438,11 @@ Channels connect goroutines.
   ownership forms a tree.
 - **A listing is a page that owns the articles it declares.** A blog index or a newsletter archive is
   recognised by its repeated article-shaped cards, but only the READER turns it into an owner: the
-  page is stored as a normal source, the answer carries how many cards were found, and a second add
-  with `listing: true` writes `listing: true` into the record and claims the articles with
-  `origin: listing` and `parent_hash: <listing hash>`. Its pagination is walked once, on capture.
+  page is stored as a normal source, the answer carries how many cards were found, and the detected
+  cards and pager are written to `<hash>.meta` (`listing_items`, `listing_next`). The second add with
+  `listing: true` reads that offer back instead of fetching and rendering the page again; it writes
+  `listing: true` into the record and claims the articles with `origin: listing` and
+  `parent_hash: <listing hash>`. Its pagination is walked once, on capture.
 - **A dependent source cannot be deleted on its own.** A source with an `origin` (wiki, sitemap, feed
   or listing) is refused by `DELETE /api/v1/sources/{hash}` with `dependent_source`; its owner
   decides. Deleting the owner removes the whole subtree: a sitemap cascades through its pages and

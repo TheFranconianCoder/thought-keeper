@@ -84,9 +84,9 @@ func (uc Vocabulary) TagPage(ctx context.Context, id ulid.ULID) (TagResult, erro
 		return res, err
 	}
 	page.AutoTags = tags
-	if uc.Clock != nil {
-		page.UpdatedAt = uc.Clock.Now()
-	}
+	// A derived tag is metadata, not an edit. Moving UpdatedAt here would make a bulk tagging pass
+	// restamp every wiki page as newly edited, while the index's published_at stayed at the real
+	// edit date — the two dates would disagree.
 	if err := uc.Wiki.Write(ctx, page); err != nil {
 		return res, err
 	}

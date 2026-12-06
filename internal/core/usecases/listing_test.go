@@ -23,6 +23,58 @@ func (f fakeLinks) Links(_ context.Context, _ []byte, pageURL string) ([]listing
 	return f[pageURL], nil
 }
 
+// listingSteps is the record side of the listing offer: the first read stores the detected cards,
+// the confirmation reads them back without fetching the page again.
+type listingSteps struct {
+	*fakeSteps
+	items []entities.ListingCandidate
+	next  string
+}
+
+func (s *listingSteps) SetListingCandidates(_ context.Context, _ string, items []entities.ListingCandidate, next string) error {
+	s.items = append([]entities.ListingCandidate(nil), items...)
+	s.next = next
+	return nil
+}
+
+func (s *listingSteps) ListingCandidates(string) ([]entities.ListingCandidate, string, error) {
+	return append([]entities.ListingCandidate(nil), s.items...), s.next, nil
+}
+
+// TestListingConfirmReusesTheRecordedOffer: the reader's second answer must not fetch or render the
+// page again — the cards were detected on the first add and live in the source's record.
+func TestListingConfirmReusesTheRecordedOffer(t *testing.T) {
+	ctx := context.Background()
+	pageURL := "https://example.com/blog/"
+	links := fakeLinks{pageURL: cards(pageURL, 6, pageURL+"page/2")}
+	uc, fetch, _, _ := newListingUseCase(t, links, "a short page")
+	steps := &listingSteps{fakeSteps: &fakeSteps{}}
+	uc.Steps = steps
+
+	first, err := uc.AddManual(ctx, pageURL, false, usecases.ListingAuto)
+	if err != nil {
+		t.Fatalf("first add: %v", err)
+	}
+	if first.ListingCandidates != 6 {
+		t.Fatalf("candidates = %d, want 6", first.ListingCandidates)
+	}
+	if len(steps.items) != 6 || steps.next == "" {
+		t.Fatalf("the offer was not recorded: %d items, next %q", len(steps.items), steps.next)
+	}
+	callsAfterFirst := fetch.calls
+
+	collected, err := uc.AddManual(ctx, pageURL, false, usecases.ListingConfirm)
+	if err != nil {
+		t.Fatalf("confirm: %v", err)
+	}
+	if !collected.Listing {
+		t.Fatalf("the confirmed source is not a listing: %+v", collected)
+	}
+	if fetch.calls != callsAfterFirst {
+		t.Fatalf("the confirmation fetched the page again: %d -> %d", callsAfterFirst, fetch.calls)
+	}
+}
+
 // cards builds n article cards in one repeated block: a title in a heading, which is the shape a
 // CMS gives a card and what separates the grid from the navigation beside it.
 func cards(pageURL string, n int, next string) []listing.Link {

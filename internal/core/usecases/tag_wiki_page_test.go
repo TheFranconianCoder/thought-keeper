@@ -62,6 +62,11 @@ func TestTagWikiPageWritesDerivedTags(t *testing.T) {
 			t.Fatalf("auto tags = %v, want %v", got.AutoTags, want)
 		}
 	}
+	// Derived tags are metadata: a tagging pass must not move the page's last edit date.
+	if !got.UpdatedAt.IsZero() {
+		t.Fatalf("tagging moved UpdatedAt to %v", got.UpdatedAt)
+	}
+
 	// The prompt carries the page's title, and the vocabulary is offered for reuse.
 	if len(gateway.requests) != 1 {
 		t.Fatalf("requests = %d, want one", len(gateway.requests))

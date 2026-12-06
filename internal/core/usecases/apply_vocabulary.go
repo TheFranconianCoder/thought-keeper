@@ -177,9 +177,8 @@ func (uc Vocabulary) renamePageTags(ctx context.Context, mapping map[string]stri
 		if strings.Join(before, "\x00") == strings.Join(after, "\x00") {
 			continue
 		}
-		if uc.Clock != nil {
-			page.UpdatedAt = uc.Clock.Now()
-		}
+		// A rename rewrites labels, not the page's prose: the last edit date stays where a human
+		// left it. It also keeps the page's date in step with the index's published_at.
 		if err := uc.Wiki.Write(ctx, page); err != nil {
 			return renamed, fmt.Errorf("write page %s: %w", page.ID, err)
 		}

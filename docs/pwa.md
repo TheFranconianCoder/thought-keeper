@@ -92,7 +92,8 @@ main-source names per half) and the oldest queue entry.
 The top bar is a **tool bar, not a breadcrumb**: pages carry their own title, and the bar holds the
 global search over claims and sources (a compact command button in the browser, a full-height
 title-bar segment in the installed PWA, and an icon beside the utilities in the narrow layout), the
-activity chip, the **interface language** switch beside the theme switch, and the **Config** gear
+activity chip (which also names a running maintenance job, so a pass that holds the vault gate is
+visible from every lens), the **interface language** switch beside the theme switch, and the **Config** gear
 (the running configuration, `?config=1`). In the narrow layout
 the bar's left side is only the logo and “Thought Keeper”, because the sidebar is gone. The language
 is the reader's choice and is remembered per browser; the server's `language.ui` is only the default

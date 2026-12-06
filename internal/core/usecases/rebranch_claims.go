@@ -278,7 +278,19 @@ func (uc Claims) askAndApply(ctx context.Context, batch []rebranchClaim, known [
 			}
 			continue
 		}
-		uc.label(ctx, answers[i], catalog, aliases, res)
+		apply := func(ctx context.Context) {
+			uc.label(ctx, answers[i], catalog, aliases, res)
+		}
+		if uc.ApplyGate == nil {
+			apply(ctx)
+			continue
+		}
+		if err := uc.ApplyGate(ctx, func(ctx context.Context) error {
+			apply(ctx)
+			return nil
+		}); err != nil && uc.Log != nil {
+			uc.Log.Warn("retopic: an apply batch failed", "err", err)
+		}
 	}
 	return !spent()
 }

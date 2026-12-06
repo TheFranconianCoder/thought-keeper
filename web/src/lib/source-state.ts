@@ -365,6 +365,13 @@ export function pipelineLabel(pipeline: Pipeline | null): string {
   if ((queued.cluster ?? 0) > 0) return t('sources.pipeline.clusterWaiting');
   const documentQueue = sum(queued, 'capture', 'outline', 'distill');
   if (documentQueue > 0) return t('sources.pipeline.queued', { count: documentQueue });
+  // A maintenance job is a real vault writer even though it has no step counter. Show the one that
+  // is running (or waiting for the gate), so a pass that blocks other writes is visible globally.
+  const jobs = pipeline.jobs ?? [];
+  const active = jobs.find((job) => job.state === 'running' || job.state === 'waiting');
+  if (active) return jobStepLabel(active.step);
+  const waiting = jobs.find((job) => job.state === 'queued' || job.state === 'pending');
+  if (waiting) return `${jobStepLabel(waiting.step)} · ${t('sources.pipeline.queued', { count: 1 })}`;
   if ((pipeline.asking ?? 0) > 0) return t('sources.pipeline.asking');
   return '';
 }
@@ -386,6 +393,8 @@ export function jobStepLabel(step: string): string {
       return t('sources.job.lint');
     case 'vocabulary':
       return t('sources.job.vocabulary');
+    case 'vocabulary shelf':
+      return t('sources.job.vocabularyShelf');
     case 'reindex':
       return t('sources.job.reindex');
     case 'reconcile':

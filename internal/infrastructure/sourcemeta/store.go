@@ -89,6 +89,10 @@ type Record struct {
 	// ImportedAt is the source's ARRIVAL (Unix millis, 0 = unknown). The index can be rebuilt, so the
 	// instant has to live here: a restore without index.db must not restamp every source as new.
 	ImportedAt int64 `json:"imported_at,omitempty"`
+	// The listing offer survives in the record: the reader's confirmation must not fetch and render
+	// the page again just to learn what the first read already found.
+	ListingItems []entities.ListingCandidate `json:"listing_items,omitempty"`
+	ListingNext  string                      `json:"listing_next,omitempty"`
 	// Attached marks a snapshot the human supplied (see SourceIdentity.Attached). It is stored here,
 	// not only in the index, so a reindex cannot turn an attached article back into a page the next
 	// refresh is allowed to overwrite.
