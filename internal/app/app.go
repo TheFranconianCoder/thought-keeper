@@ -188,6 +188,11 @@ type App struct {
 	// otherwise ask for 150 passes, and a pass walks every source: that is what made one save take
 	// minutes (and made it quadratic in the size of the vault).
 	pumpWake chan string
+	// pumpOwed is set while a pipeline pass is waiting for the update path's turn. The paced URL
+	// worker yields the next turn to it: otherwise a scheduled refresh can take every turn, and the
+	// outlines and distills of already-captured sources never start ("the next update turn" logged
+	// every minute while nothing moves).
+	pumpOwed atomic.Bool
 	// windowMu guards the model-window wake (windowWakeAt, one armed timer) and wikiTags, the pages
 	// whose tag run a window held back — a wiki page has no backfill to walk, so it is kept here until
 	// the window opens.
@@ -690,6 +695,7 @@ func (a *App) pumpPipeline(reason string) {
 	if a.pumpWake == nil {
 		return
 	}
+	a.pumpOwed.Store(true)
 	select {
 	case a.pumpWake <- reason:
 	default:
@@ -731,6 +737,8 @@ func (a *App) pumpWorker() {
 // queues ONLY that step for the sources that still owe it, and returns. It never jumps a step, even
 // when a source has work left in a later one.
 func (a *App) pumpOnce(reason string) {
+	// This pass answers the request. If it cannot finish, pumpLater arms the flag again.
+	a.pumpOwed.Store(false)
 	if a.deps().Steps == nil {
 		return
 	}
@@ -3101,6 +3109,7 @@ func (a *App) ReconcileNow() (usecases.ReconcileResult, error) {
 	if err != nil {
 		return res, err
 	}
+	a.clearReopenedStalls(res.Reopened)
 	for _, hash := range res.Invalidated {
 		a.log.Warn("consistency: source invalidated — deriving it again", "hash", hash, "reason", "manual")
 		a.publish("source", map[string]any{"hash": hash})
@@ -3368,6 +3377,28 @@ func (a *App) needsAttention(hash string) bool {
 	a.derivMu.Lock()
 	defer a.derivMu.Unlock()
 	return a.stalled[hash] >= maxStalledRuns
+}
+
+// clearStall forgets a source's stalled runs. A repair that re-arms its derivation is a new reason
+// to try, not another identical failure — otherwise reconcile reopens the step and the pump keeps
+// skipping it for ever.
+func (a *App) clearStall(hash string) {
+	a.derivMu.Lock()
+	delete(a.stalled, hash)
+	delete(a.progress, hash)
+	a.derivMu.Unlock()
+}
+
+func (a *App) clearReopenedStalls(hashes []string) {
+	if len(hashes) == 0 {
+		return
+	}
+	for _, hash := range hashes {
+		a.clearStall(hash)
+	}
+	// Reopening a step without waking the pump leaves the source pending forever: reconcile ran,
+	// nothing else changed, so no event asked the pipeline to look at the backlog again.
+	a.pumpPipeline("reconcile reopened")
 }
 
 // noteRunProgress tracks what a run achieved. Progress is a NEW claim, or LESS work left than the run
@@ -4517,10 +4548,29 @@ func (a *App) fetchWorker() {
 		feedInterval := cadence("capture.feed_refresh_interval", a.conf().Capture.FeedRefreshInterval)
 		if gap := a.admissionGap(); gap > 0 {
 			refreshAt = time.Time{}
+			if a.pumpOwed.Load() {
+				// A document step is waiting for this turn. Wake the pump and leave the turn to it;
+				// a scheduled refresh that took every turn starved the outline/distill work.
+				a.pumpPipeline("the pipeline takes this turn")
+				if !a.waitFor(min(gap, time.Minute)) {
+					return
+				}
+				continue
+			}
 			// PACED: one source per gap, whether it comes from the intake queue or the cadence.
 			prev, ok := a.awaitAdmission()
 			if !ok {
 				return
+			}
+			if a.pumpOwed.Load() {
+				// The pass asked while this worker was already waiting for the turn. Give it back and
+				// let the pump take it; otherwise the refresh wins the race every minute.
+				a.releaseAdmission(prev)
+				a.pumpPipeline("the pipeline takes this turn")
+				if !a.waitFor(min(gap, time.Minute)) {
+					return
+				}
+				continue
 			}
 			if a.fetchOneAutomatic(&intakeFirst) {
 				continue // the next loop waits for the next turn
@@ -4994,6 +5044,7 @@ func (a *App) startupSweep() {
 					}
 				}
 			}
+			a.requeueQueuedURLs(recs)
 		}
 	}
 	// Everything that QUEUES A RUN waits a moment. A start that immediately begins deriving, outlining
@@ -5009,6 +5060,43 @@ func (a *App) startupSweep() {
 	// that step. The separate sweeps are deliberately not called here — they would jump ahead of
 	// the barrier (a source with an outline would be distilled while another still lacks capture).
 	a.pumpPipeline("startup")
+}
+
+// requeueQueuedURLs restores the fetches promised before a restart. A queued link has a source row and
+// a `capture: pending` record saying the fetch happens in the background — but the queue itself lives
+// only in memory. After a restart that promise is gone while the record still claims the source is
+// being fetched, so the capture step never completes for it and the GLOBAL barrier stops there: no
+// outline or distill runs for the whole vault. Re-enqueue the ones still waiting.
+func (a *App) requeueQueuedURLs(records map[string]entities.SourceRecord) {
+	queued := 0
+	for hash, rec := range records {
+		st, ok := rec.Steps[entities.StepCapture]
+		if !ok || st.State != entities.StepPending {
+			continue
+		}
+		switch st.Detail {
+		case "queued: the link is fetched in the background":
+			if rec.Identity.URL == "" {
+				continue
+			}
+			if a.enqueueURL(urlJob{
+				URL:        rec.Identity.URL,
+				Origin:     rec.Identity.Origin,
+				WikiPage:   rec.Identity.WikiPage,
+				ParentHash: rec.Identity.ParentHash,
+			}) {
+				queued++
+			}
+		case "wiki page changed":
+			// A wiki save re-arms capture locally. A restart can lose that queued pass just as it
+			// loses a URL job; one pending capture is enough to stop the whole vault at the barrier.
+			a.enqueueCapture(hash)
+			queued++
+		}
+	}
+	if queued > 0 {
+		a.log.Info("startup: re-queued capture work left waiting by a restart", "sources", queued)
+	}
 }
 
 // requestDistill claims a source and queues its run (the sweeps and the retry use this).

@@ -62,8 +62,12 @@ func TestReconcileReopensAStaleDistill(t *testing.T) {
 	}
 
 	uc := usecases.Maintenance{Store: store, Index: idx, Steps: meta, Trees: trees, Clock: fixedClock{}}
-	if _, err := uc.Reconcile(ctx); err != nil {
+	res, err := uc.Reconcile(ctx)
+	if err != nil {
 		t.Fatalf("reconcile: %v", err)
+	}
+	if len(res.Reopened) != 1 || res.Reopened[0] != hash {
+		t.Fatalf("reopened = %v, want the source whose distill was reopened", res.Reopened)
 	}
 
 	steps, err := meta.Steps(hash)
@@ -72,6 +76,66 @@ func TestReconcileReopensAStaleDistill(t *testing.T) {
 	}
 	if got := steps.State(entities.StepDistill); got != entities.StepPending {
 		t.Fatalf("distill = %s, want pending (the pass must reopen a stopped derivation)", got)
+	}
+}
+
+// TestReconcileLeavesAnAuditedFailureAlone: a distill run that failed because the model wrote no
+// claim is a decision, not missing parts. Reopening it every tick kept the source pending at the
+// cluster barrier and burned model calls on the same text.
+func TestReconcileLeavesAnAuditedFailureAlone(t *testing.T) {
+	ctx := context.Background()
+	sourcesDir := t.TempDir()
+	store := objects.New(sourcesDir)
+	idx := newFakeIndex()
+	meta := sourcemeta.NewTracker(sourcemeta.New(sourcesDir), nil, nil)
+	trees := treestore.New(sourcesDir)
+
+	hash := strings.Repeat("cd", 32)
+	if _, err := store.PutAt(hash, ".md", []byte("# Teaser\na short feed copy\n")); err != nil {
+		t.Fatalf("object: %v", err)
+	}
+	if err := trees.Write(ctx, hash, []entities.SourceNode{
+		{NodeID: "0", Depth: 0},
+		{NodeID: "0.1", Depth: 1, Title: "Teaser", TextHash: "hash", TextStart: 0, TextEnd: 8},
+	}); err != nil {
+		t.Fatalf("outline: %v", err)
+	}
+	ok := entities.StepStatus{State: entities.StepOK}
+	idx.m[hash] = entities.Source{
+		ID: ulid.Make(), Hash: hash, Kind: entities.SourceKindMD, Ext: ".md", Path: hash + ".md",
+		PartsTotal: 1, PartsDone: 0, TreeState: entities.TreeBuilt,
+		Steps: entities.NewStepSet().
+			With(entities.StepCapture, ok).With(entities.StepOutline, ok).
+			With(entities.StepDistill, entities.StepStatus{State: entities.StepFailed}),
+	}
+	for _, step := range []entities.Step{entities.StepCapture, entities.StepOutline} {
+		if err := meta.Record(ctx, hash, step, ok); err != nil {
+			t.Fatalf("record %s: %v", step, err)
+		}
+	}
+	if err := meta.Record(ctx, hash, entities.StepDistill, entities.StepStatus{State: entities.StepFailed}); err != nil {
+		t.Fatalf("record distill: %v", err)
+	}
+	if err := meta.SetParts(hash, map[string]entities.PartRecord{
+		"0.1": {State: entities.PartIncomplete, Reason: "no_claims"},
+	}); err != nil {
+		t.Fatalf("parts: %v", err)
+	}
+
+	uc := usecases.Maintenance{Store: store, Index: idx, Steps: meta, Trees: trees, Clock: fixedClock{}}
+	res, err := uc.Reconcile(ctx)
+	if err != nil {
+		t.Fatalf("reconcile: %v", err)
+	}
+	steps, err := meta.Steps(hash)
+	if err != nil {
+		t.Fatalf("steps: %v", err)
+	}
+	if got := steps.State(entities.StepDistill); got != entities.StepFailed {
+		t.Fatalf("distill = %s, want the audited failure to stay failed", got)
+	}
+	if len(res.Reopened) != 0 {
+		t.Fatalf("reopened = %v, want none", res.Reopened)
 	}
 }
 

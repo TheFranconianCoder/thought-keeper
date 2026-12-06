@@ -352,7 +352,10 @@ given commit.
   records match disk; a missing artefact invalidates everything after it. It also asks step 4 for a
   pass when claims are unclustered. The walk runs in TWO phases: the CHECK is read-only and takes no
   gate (a check that queued behind a running document would hold the writer slot and stop every new
-  reader); only when it found something does the real pass run, under the exclusive gate.
+  reader); only when it found something does the real pass run, under the exclusive gate. It reopens
+  a stopped `distill` step — and clears the stall counter so the pump really tries again — but it
+  leaves a `failed` step whose parts say `no_claims` or `max_iterations` alone: that verdict was
+  already made, and reopening it on every tick would hold the cluster barrier for ever.
 
 ## 7. Vault writes and consistency
 
@@ -406,7 +409,11 @@ given commit.
   page's link, a feed's own copy, an inbox drop — and that source's fetch plus its document steps
   (capture, outline, distill, including a long document's continuation runs) belong to that turn. A
   sweep over N sources therefore takes N × gap (empty or `0s` restores the burst: every source at
-  once). A manual action — `POST /api/v1/refresh-urls`, the **Refresh** button
+  once). A pipeline pass that is waiting for a turn gets it: the paced refresh yields instead of
+  spending every turn on itself while already-captured sources wait for their outline or distill.
+  The fetch queue is memory, not a record: on start the app re-enqueues every source whose
+  capture is still `pending` with the "queued" detail, because an orphaned promise would otherwise
+  hold the global capture barrier and stop outline and distill for the whole vault. A manual action — `POST /api/v1/refresh-urls`, the **Refresh** button
   (`POST /api/v1/sources/{hash}/refresh`), a single add, a pasted batch, a run, a reset — is not paced
   and acts at once; the Refresh button still checks ONE source now, under the exclusive side of the
   gate: it replaces the snapshot and resets the derivation, so

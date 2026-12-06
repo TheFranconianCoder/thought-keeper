@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/TheFranconianCoder/thought-keeper/internal/core/entities"
 	"github.com/TheFranconianCoder/thought-keeper/internal/stream"
 )
 
@@ -18,6 +19,81 @@ func stalledApp() *App {
 		distillActive: map[string]bool{},
 		claimedAt:     map[string]time.Time{},
 		queued:        map[string]bool{},
+	}
+}
+
+// TestPumpLaterMarksTheTurnOwed: while a pass waits for the update turn, the paced URL worker must
+// yield the next turn to it instead of spending every turn on a scheduled refresh.
+func TestPumpLaterMarksTheTurnOwed(t *testing.T) {
+	a := stalledApp()
+	a.pumpWake = make(chan string, 1)
+
+	a.pumpLater(time.Hour)
+	if !a.pumpOwed.Load() {
+		t.Fatal("a deferred pump did not mark the turn as owed")
+	}
+	a.pumpOwed.Store(false)
+	a.pumpPipeline("test")
+	if !a.pumpOwed.Load() {
+		t.Fatal("a new pipeline request did not mark the turn as owed")
+	}
+}
+
+// TestRequeueQueuedURLsAfterRestart: a queued link's promise lives only in memory. If the process
+// restarts, the record still says capture is pending while no fetch will ever run, and that one
+// source holds the whole vault's capture barrier. The startup sweep must re-enqueue it.
+func TestRequeueQueuedURLsAfterRestart(t *testing.T) {
+	a := stalledApp()
+	a.urlPending = map[string]bool{}
+	a.autoURLQueue = make(chan urlJob, 4)
+	rawURL := "https://example.com/blog/a"
+	record := entities.SourceRecord{
+		Identity: entities.SourceIdentity{Kind: entities.SourceKindURL, URL: rawURL, Origin: entities.RSSOrigin},
+		Steps: entities.NewStepSet().With(entities.StepCapture, entities.StepStatus{
+			State: entities.StepPending, Detail: "queued: the link is fetched in the background",
+		}),
+	}
+
+	a.requeueQueuedURLs(map[string]entities.SourceRecord{entities.URLHash(rawURL): record})
+
+	select {
+	case job := <-a.autoURLQueue:
+		if job.URL != rawURL || job.Origin != entities.RSSOrigin {
+			t.Fatalf("job = %+v, want the queued link with its owner", job)
+		}
+	default:
+		t.Fatal("the queued link was not re-enqueued")
+	}
+	if !a.urlFetchPending(entities.URLHash(rawURL)) {
+		t.Fatal("the re-enqueued link is not marked as being fetched")
+	}
+}
+
+// TestReopenClearsTheStall: a repair that re-arms a source's distill step must give it a fresh try.
+// Without this, reconcile reopens the step forever while the pump keeps skipping it.
+func TestReopenClearsTheStall(t *testing.T) {
+	a := stalledApp()
+	a.pumpWake = make(chan string, 1)
+	hash := "abc"
+	a.stalled[hash] = maxStalledRuns
+	a.progress[hash] = runProgress{}
+	if !a.needsAttention(hash) {
+		t.Fatal("precondition: the source is not stalled")
+	}
+	a.clearReopenedStalls([]string{hash})
+	if a.needsAttention(hash) {
+		t.Fatal("a reopened source is still skipped by the stall guard")
+	}
+	if _, ok := a.progress[hash]; ok {
+		t.Fatal("a reopened source kept its old progress")
+	}
+	select {
+	case reason := <-a.pumpWake:
+		if reason == "" {
+			t.Fatal("the pump was woken without a reason")
+		}
+	default:
+		t.Fatal("reopening a step did not wake the pump — the source would stay pending")
 	}
 }
 

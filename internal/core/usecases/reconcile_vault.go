@@ -17,6 +17,9 @@ type ReconcileResult struct {
 	// Invalidated are the sources whose derivation was thrown away (an artefact a step claimed is
 	// gone) and that must be derived again.
 	Invalidated []string
+	// Reopened are the sources whose distill step this pass put back to pending. A reopen is a new
+	// reason to try: the app clears the automatic stall counter for them so the pump can run again.
+	Reopened []string
 	// Broken are the sources whose OBJECT is gone: there is nothing left to derive from.
 	Broken []string
 	// MissingSummaries are sources whose derivation is complete but whose summary sidecar is gone —
@@ -45,14 +48,24 @@ type ReconcileResult struct {
 // finished parts than text-bearing nodes. A derivation that STOPPED must not look finished: the pump
 // derives the missing parts, and a run that finds the outline's references stale rebuilds it. This
 // is what heals a source on the regular consistency pass instead of leaving it stale for ever.
-func (uc Maintenance) reopenStaleDistill(ctx context.Context, src entities.Source, res *ReconcileResult) bool {
+func (uc Maintenance) reopenStaleDistill(ctx context.Context, src entities.Source, records map[string]entities.SourceRecord, res *ReconcileResult) bool {
 	if src.Bookmark || uc.Steps == nil || uc.Index == nil {
 		return false
 	}
 	switch src.Steps.State(entities.StepDistill) {
-	case entities.StepOK, entities.StepPending, entities.StepFailed:
-		// A failed distill with parts missing is retried here; one whose parts are all recorded keeps
-		// its failure (the run said why, and a retry would say the same).
+	case entities.StepOK, entities.StepPending:
+		// A stopped derivation is reopened below.
+	case entities.StepFailed:
+		// A run that failed because the model wrote no claim, or hit its iteration ceiling, is a
+		// decision the audit already made. Reopening it here retries the same failure every tick,
+		// keeps the source pending at the cluster barrier and burns model calls for nothing. Leave
+		// it failed; the reader's Distill/reset is the deliberate retry.
+		for _, part := range records[src.Hash].Parts {
+			if part.State != entities.PartDone &&
+				(part.Reason == "no_claims" || part.Reason == "max_iterations") {
+				return false
+			}
+		}
 	default:
 		return false
 	}
@@ -68,6 +81,7 @@ func (uc Maintenance) reopenStaleDistill(ctx context.Context, src entities.Sourc
 		return false
 	}
 	res.Repairs++
+	res.Reopened = append(res.Reopened, src.Hash)
 	uc.log(ctx, src.Hash, "warn", "reconcile", "the distill step was reopened: parts are missing", map[string]any{
 		"parts_done": full.PartsDone, "parts_total": full.PartsTotal,
 	})
@@ -86,6 +100,10 @@ func (uc Maintenance) Reconcile(ctx context.Context) (ReconcileResult, error) {
 	srcs, err := uc.Index.ListSources(ctx, entities.SourceFilter{}, limit, uc.Offset)
 	if err != nil {
 		return ReconcileResult{}, err
+	}
+	var records map[string]entities.SourceRecord
+	if uc.Steps != nil {
+		records, _ = uc.Steps.Records() //nolint:errcheck // a read failure leaves no reopen decision
 	}
 
 	res := ReconcileResult{Next: uc.Offset + len(srcs)}
@@ -156,7 +174,7 @@ func (uc Maintenance) Reconcile(ctx context.Context) (ReconcileResult, error) {
 			missing = "rendering"
 		}
 		if missing == "" {
-			if uc.reopenStaleDistill(ctx, src, &res) {
+			if uc.reopenStaleDistill(ctx, src, records, &res) {
 				// The derivation is not through; its summary and labels wait for the parts.
 				continue
 			}

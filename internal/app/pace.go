@@ -171,6 +171,7 @@ func (a *App) forgetFinishedAdmissions(records map[string]entities.SourceRecord,
 // most ONE retry is armed — later passes have nothing to add — and a turn that comes back early
 // wakes the pump through releaseAdmission instead of waiting out the timer.
 func (a *App) pumpLater(d time.Duration) {
+	a.pumpOwed.Store(true)
 	if d <= 0 {
 		a.pumpPipeline("the next update turn")
 		return

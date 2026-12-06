@@ -472,6 +472,7 @@ func (a *App) reconcile(reason string) {
 			a.gate.Lock()
 			res, err = pass.Reconcile(ctx)
 			a.gate.Unlock()
+			a.clearReopenedStalls(res.Reopened)
 		}
 	}
 	a.reconcileOffset = res.Next
