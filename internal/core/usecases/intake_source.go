@@ -115,6 +115,7 @@ func (uc Sources) Intake(ctx context.Context, in IntakeInput) (partialentities.P
 	if err := uc.Index.UpsertSource(ctx, src); err != nil {
 		return partialentities.PartialSource{}, err
 	}
+	recordImported(ctx, uc.Steps, src.Hash, src.ImportedAt)
 	if src.Language != "" {
 		_ = uc.Index.SetSourceLanguage(ctx, obj.Hash, src.Language) //nolint:errcheck // the index and the step records are a light; the vault is the truth
 		if uc.Steps != nil {

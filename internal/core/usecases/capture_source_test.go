@@ -57,6 +57,7 @@ type publishedDate struct {
 type fakeSteps struct {
 	published  map[string]publishedDate
 	changed    map[string]time.Time
+	imported   map[string]time.Time
 	seen       map[entities.Step][]entities.StepStatus
 	titles     map[string]string
 	languages  map[string]string
@@ -119,6 +120,16 @@ func (f *fakeSteps) SetPublished(hash string, at time.Time, from string) error {
 	f.published[hash] = publishedDate{at: at, from: from}
 	if f.index != nil {
 		_ = f.index.SetSourcePublished(context.Background(), hash, at, from)
+	}
+	return nil
+}
+
+func (f *fakeSteps) SetImported(_ context.Context, hash string, at time.Time) error {
+	if f.imported == nil {
+		f.imported = map[string]time.Time{}
+	}
+	if _, ok := f.imported[hash]; !ok {
+		f.imported[hash] = at
 	}
 	return nil
 }

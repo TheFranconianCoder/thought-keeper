@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"time"
 
 	"github.com/oklog/ulid/v2"
 
@@ -321,6 +322,56 @@ func (uc Maintenance) progress(phase string, done, total int) {
 	if uc.Progress != nil {
 		uc.Progress(phase, done, total)
 	}
+}
+
+// arrivalFromRecord reconstructs a source's arrival from the VAULT. The record is the truth; older
+// vaults have no imported_at there, so the first line of the source's own log (which is backed up
+// with the vault) is the next best witness, then the earliest recorded step or declared date. Only
+// a source with no witness at all gets "now" — the old behaviour that made every source new after a
+// restore. The caller writes a derived instant back into the record, so the fallback runs once.
+func arrivalFromRecord(rec entities.SourceRecord, logText string, now time.Time) time.Time {
+	if !rec.ImportedAt.IsZero() {
+		return rec.ImportedAt
+	}
+	if logText != "" {
+		line, _, _ := strings.Cut(logText, "\n")
+		fields := strings.Fields(line)
+		if len(fields) > 0 {
+			if at, err := time.Parse(time.RFC3339, fields[0]); err == nil && !at.IsZero() {
+				return at.UTC()
+			}
+		}
+	}
+	candidates := []time.Time{rec.ChangedAt, rec.PublishedAt}
+	for _, step := range []entities.Step{entities.StepCapture, entities.StepOutline, entities.StepDistill} {
+		candidates = append(candidates, rec.Steps[step].At)
+	}
+	var earliest time.Time
+	for _, at := range candidates {
+		if at.IsZero() {
+			continue
+		}
+		if earliest.IsZero() || at.Before(earliest) {
+			earliest = at
+		}
+	}
+	if !earliest.IsZero() {
+		return earliest
+	}
+	return now
+}
+
+// sourceLogText reads the source's own log for the arrival fallback. A missing or unreadable log is
+// not an error here: it only means the next witness has to decide.
+func sourceLogText(ctx context.Context, uc Maintenance, hash string) string {
+	if uc.SourceLog == nil {
+		return ""
+	}
+	text, err := uc.SourceLog.Read(ctx, hash)
+	if err != nil {
+		return ""
+	}
+	return text
 }
 
 // sourceExists reports whether the vault still holds a source: its record, its bytes, or an index row
@@ -691,6 +742,12 @@ func (uc Maintenance) sources(ctx context.Context, records map[string]entities.S
 			continue
 		}
 		seen[o.Hash] = true
+		// Arrival is a record, not a fact of this rebuild. A vault backup has no index.db, so a
+		// reindex that stamped "now" here would mark every restored source as new.
+		importedAt := arrivalFromRecord(record, sourceLogText(ctx, uc, o.Hash), uc.Clock.Now())
+		if hasRecord && importedAt != record.ImportedAt {
+			recordImported(ctx, uc.Steps, o.Hash, importedAt)
+		}
 		src := entities.Source{
 			ID:           ulid.Make(),
 			Hash:         o.Hash,
@@ -714,7 +771,7 @@ func (uc Maintenance) sources(ctx context.Context, records map[string]entities.S
 			AutoTagsAt:   record.AutoTagsAt,
 			Bytes:        o.Bytes,
 			TreeState:    entities.TreeNone,
-			ImportedAt:   uc.Clock.Now(),
+			ImportedAt:   importedAt,
 			URLChanged:   record.ChangedAt,
 			Meta:         "{}",
 		}
@@ -820,6 +877,10 @@ func (uc Maintenance) sources(ctx context.Context, records map[string]entities.S
 		case entities.StepOK, entities.StepSkipped:
 			continue // a URL record that claims a snapshot with no object is damage, not a link
 		}
+		importedAt := arrivalFromRecord(rec, sourceLogText(ctx, uc, hash), uc.Clock.Now())
+		if importedAt != rec.ImportedAt {
+			recordImported(ctx, uc.Steps, hash, importedAt)
+		}
 		src := entities.Source{
 			ID: ulid.Make(), Hash: hash, Kind: entities.SourceKindURL, Ext: ".md",
 			URL: rec.Identity.URL, Title: rec.Title, OriginalName: rec.Identity.OriginalName,
@@ -830,7 +891,7 @@ func (uc Maintenance) sources(ctx context.Context, records map[string]entities.S
 			Listing:   rec.Identity.Listing,
 			FromFeed:  rec.Identity.FromFeed,
 			FeedHash:  rec.Identity.FeedHash,
-			TreeState: entities.TreeNone, ImportedAt: uc.Clock.Now(), Meta: "{}",
+			TreeState: entities.TreeNone, ImportedAt: importedAt, Meta: "{}",
 		}
 		if src.Title == "" {
 			src.Title = src.URL

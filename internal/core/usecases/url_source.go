@@ -145,6 +145,7 @@ func claimLink(ctx context.Context, index interfaces.IndexRepository, steps inte
 	if steps == nil {
 		return nil
 	}
+	recordImported(ctx, steps, hash, src.ImportedAt)
 	_ = steps.SetIdentity(hash, entities.SourceIdentity{ //nolint:errcheck // the error is deliberately not actionable here
 		Kind: entities.SourceKindURL, URL: rawURL, OriginalName: rawURL,
 		Origin: owner.Origin, WikiPage: owner.WikiPage, ParentHash: owner.ParentHash,
@@ -686,6 +687,7 @@ func (uc URLs) execute(ctx context.Context, rawURL string, force, manual bool, l
 	} else if err := uc.Index.UpsertSource(ctx, src); err != nil {
 		return partialentities.PartialSource{}, err
 	}
+	recordImported(ctx, uc.Steps, src.Hash, src.ImportedAt)
 	if language != "" {
 		_ = uc.Index.SetSourceLanguage(ctx, src.Hash, language) //nolint:errcheck // the index and the step records are a light; the vault is the truth
 		if uc.Steps != nil {
@@ -797,6 +799,7 @@ func (uc URLs) storeSitemap(ctx context.Context, rawURL string, page interfaces.
 	} else if err := uc.Index.UpsertSource(ctx, src); err != nil {
 		return partialentities.PartialSource{}, err
 	}
+	recordImported(ctx, uc.Steps, src.Hash, src.ImportedAt)
 	_ = uc.Index.SetSourceURLState(ctx, src.Hash, page.Status, now) //nolint:errcheck // the index and the step records are a light; the vault is the truth
 	recordStep(ctx, uc.Steps, uc.Clock, src.Hash, entities.StepCapture, entities.StepOK,
 		fmt.Sprintf("HTTP %d · sitemap · %d URLs", page.Status, len(entries)), nil)
@@ -871,6 +874,7 @@ func (uc URLs) storeFeed(ctx context.Context, rawURL string, page interfaces.Fet
 	} else if err := uc.Index.UpsertSource(ctx, src); err != nil {
 		return partialentities.PartialSource{}, err
 	}
+	recordImported(ctx, uc.Steps, src.Hash, src.ImportedAt)
 	_ = uc.Index.SetSourceURLState(ctx, src.Hash, page.Status, now) //nolint:errcheck // the index and the step records are a light; the vault is the truth
 	recordStep(ctx, uc.Steps, uc.Clock, src.Hash, entities.StepCapture, entities.StepOK,
 		fmt.Sprintf("HTTP %d · feed · %d items", page.Status, len(doc.Items)), nil)
@@ -1006,6 +1010,7 @@ func (w wallWriter) write(ctx context.Context, src entities.Source, page interfa
 	// keys, or a walled link from a wiki page would lose its page on the way in.
 	src.Meta = metaWithIdentity(wallMeta(src.Meta, src.URL, page.Wall), src)
 	if w.Steps != nil {
+		recordImported(ctx, w.Steps, src.Hash, src.ImportedAt)
 		_ = w.Steps.Record(ctx, src.Hash, entities.StepCapture, entities.StepStatus{ //nolint:errcheck // the index and the step records are a light; the vault is the truth
 			State: entities.StepFailed, At: now, Detail: page.Wall.Label(), Error: page.Wall.Reason(),
 		})

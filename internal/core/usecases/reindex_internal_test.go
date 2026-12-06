@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/oklog/ulid/v2"
 
@@ -86,6 +87,36 @@ func (r *derivedRepo) SaveAtoms(_ context.Context, atoms []entities.Atom) error 
 
 func derivedFixture(store *derivedStore, repo *derivedRepo) Maintenance {
 	return Maintenance{AtomStore: store, Atoms: repo}
+}
+
+// TestArrivalFromRecordSurvivesARestore: the arrival comes from the record, then the source's own
+// log, then the earliest recorded date. A rebuilt index must never restamp the whole vault as new.
+func TestArrivalFromRecordSurvivesARestore(t *testing.T) {
+	now := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
+	recorded := now.Add(-30 * 24 * time.Hour)
+	logged := time.Date(2026, 11, 21, 16, 4, 50, 0, time.UTC)
+	captured := now.Add(-10 * 24 * time.Hour)
+	logText := "2026-11-21T16:04:50Z level=info phase=capture msg=\"snapshot taken\"\n" +
+		"2026-11-21T16:07:48Z level=info phase=capture msg=\"page replaced the copy\"\n"
+
+	withRecord := entities.SourceRecord{ImportedAt: recorded}
+	if got := arrivalFromRecord(withRecord, logText, now); !got.Equal(recorded) {
+		t.Fatalf("arrival = %v, want the recorded %v", got, recorded)
+	}
+
+	noRecord := entities.SourceRecord{Steps: entities.StepSet{
+		entities.StepCapture: {State: entities.StepOK, At: captured},
+	}}
+	if got := arrivalFromRecord(noRecord, logText, now); !got.Equal(logged) {
+		t.Fatalf("arrival = %v, want the log's first line %v", got, logged)
+	}
+
+	if got := arrivalFromRecord(noRecord, "", now); !got.Equal(captured) {
+		t.Fatalf("arrival = %v, want the capture time %v", got, captured)
+	}
+	if got := arrivalFromRecord(entities.SourceRecord{}, "", now); !got.Equal(now) {
+		t.Fatalf("arrival = %v, want the fallback %v", got, now)
+	}
 }
 
 // TestDerivedRefusesAnUnreadableClaimFile: a file the rebuild cannot read is a reason to stop, never

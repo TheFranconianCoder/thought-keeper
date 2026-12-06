@@ -157,7 +157,9 @@ index keeps **one** connection — every connection to `:memory:` is a separate 
   whose `url_changed_at` is later (and that did not also just arrive). The watermark is one file
   record that only the Sources visit advances, to the newest activity — the change time when there is
   one, otherwise the arrival; the Start statistic counts the same two windows, so the summary and the
-  marks agree. The comparison is client-side on the instants the payload already carries
+  marks agree. `imported_at` is a record in `<hash>.meta` as well as an index column, so a reindex
+  restores the arrival instead of stamping now on every source; the index column is the cache.
+  The comparison is client-side on the instants the payload already carries
 - **activity roots** = the MAIN sources a Start batch touches: each source in the two windows
   (`arrived_since`, `changed_since`) counted once under the source that owns it
   (`json_extract(meta,'$.parent_hash')`), an owner-less child as itself. The statistic's number is

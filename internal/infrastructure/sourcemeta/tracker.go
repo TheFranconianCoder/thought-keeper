@@ -110,8 +110,8 @@ func (t *Tracker) Records() (map[string]entities.SourceRecord, error) {
 			},
 			Steps: rec.Steps, Title: strings.TrimSpace(rec.Title), Tags: rec.Tags,
 			PublishedAt: unixOrZero(rec.PublishedAt), PublishedFrom: rec.PublishedFrom,
-			ChangedAt: unixOrZero(rec.ChangedAt),
-			AutoTags:  rec.AutoTags, AutoTagsAt: unixOrZero(rec.AutoTagsAt), Parts: rec.Parts,
+			ChangedAt: unixOrZero(rec.ChangedAt), ImportedAt: unixOrZero(rec.ImportedAt),
+			AutoTags: rec.AutoTags, AutoTagsAt: unixOrZero(rec.AutoTagsAt), Parts: rec.Parts,
 			FavoriteAt:      unixOrZero(rec.FavoriteAt),
 			ReadLaterAt:     unixOrZero(rec.ReadLaterAt),
 			ReadLaterDoneAt: unixOrZero(rec.ReadLaterDoneAt),
@@ -480,6 +480,22 @@ func (t *Tracker) SetIdentity(hash string, id entities.SourceIdentity) error {
 		rec.AttachedHash = id.AttachedHash
 		rec.FromFeed = id.FromFeed
 		rec.FeedHash = id.FeedHash
+		return nil
+	})
+	return err
+}
+
+// SetImported records the time a source ARRIVED. It is written once, at intake: a deduplicated
+// intake and a later refresh must not move it. The .meta file is the record; index.db is a cache,
+// and a reindex reads this value back instead of stamping "now" on every source after a restore.
+func (t *Tracker) SetImported(_ context.Context, hash string, at time.Time) error {
+	if t == nil || t.Meta == nil || at.IsZero() {
+		return nil
+	}
+	_, err := t.Meta.Update(hash, func(rec *Record) error {
+		if rec.ImportedAt == 0 {
+			rec.ImportedAt = unixMillis(at)
+		}
 		return nil
 	})
 	return err

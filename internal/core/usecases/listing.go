@@ -209,6 +209,7 @@ func (uc URLs) storeListing(
 	} else if err := uc.Index.UpsertSource(ctx, src); err != nil {
 		return partialentities.PartialSource{}, err
 	}
+	recordImported(ctx, uc.Steps, src.Hash, src.ImportedAt)
 	_ = uc.Index.SetSourceURLState(ctx, src.Hash, page.Status, now) //nolint:errcheck // the index and the step records are a light; the vault is the truth
 	recordStep(ctx, uc.Steps, uc.Clock, src.Hash, entities.StepCapture, entities.StepOK,
 		fmt.Sprintf("HTTP %d · listing · %d articles", page.Status, len(items)), nil)

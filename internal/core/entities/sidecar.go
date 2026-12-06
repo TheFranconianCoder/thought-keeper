@@ -97,6 +97,9 @@ type SourceRecord struct {
 	// page at its old arrival date. `URLChecked` is deliberately NOT here: a check is a fact of the
 	// last fetch, not of the source.
 	ChangedAt time.Time
+	// ImportedAt is when the source ARRIVED. It is a RECORD like ChangedAt: the index is a cache, and
+	// a reindex must not restamp the whole vault as new when index.db is rebuilt from the files.
+	ImportedAt time.Time
 	// Tags are the HUMAN's labels for the source (the source-tags vocabulary observes them). They are
 	// a record like the title: deleting the source deletes them, and a reindex reads them back.
 	Tags []string

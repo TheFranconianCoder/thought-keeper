@@ -63,7 +63,7 @@ file — to fall back. It is a **record**: version it with the vault.
 | Sidecar | belongs to | holds | kind |
 | --- | --- | --- | --- |
 | `<hash>.capture.md` | a source whose bytes are not readable (a PDF, an EPUB) or a wiki page representation | the content as readable Markdown | **cache** — re-derivable (`capture`) |
-| `<hash>.meta` | a source | what the source **is** (kind, language, URL, identity), its title, **the date it declares for itself and the layer that found it**, **the last time its readable content materially changed**, **human tags**, **auto tags** and when they were derived, the reader's **favorite** and **read-later** marks, the state of capture/outline/distill and the part records | **record** — the file IS the truth |
+| `<hash>.meta` | a source | what the source **is** (kind, language, URL, identity), its title, **the date it declares for itself and the layer that found it**, **the arrival (`imported_at`)**, **the last time its readable content materially changed**, **human tags**, **auto tags** and when they were derived, the reader's **favorite** and **read-later** marks, the state of capture/outline/distill and the part records | **record** — the file IS the truth |
 | `<hash>.outline` | a source | the node tree with references into the readable text, and two hashes per node: the exact text and a whitespace-normalized one (the rebuild tolerance) | **cache** — re-derivable (`rebuild-trees`) |
 | `<hash>.summary.md` | a source | its **overview**, written from the claims after a complete distill | **cache** — regenerated from the claims (a model writes it, so not byte-identical) |
 | `<hash>.changes.md` | a source | the LAST change of a URL page: the time, the title before and after, and a unified diff of the readable body | **record** — the old bytes are gone, so it cannot be rebuilt |
@@ -175,7 +175,10 @@ accumulated difference would be lost. A retitle leaves the field as it was: the 
 corrected title, but the hash still describes the capture, which is why the check compares the title
 against the record as well. The snapshot's own `fetched_at` therefore names when those bytes
 were taken, `url_checked_at` when the page was last seen, and `changed_at` when it last said something
-new; the three are shown beside each other and never conflated.
+new; the three are shown beside each other and never conflated. The fourth instant, `imported_at`, is
+when the source ARRIVED: it too is a record, so an index rebuilt from the files cannot restamp every
+source as new. Old records without it fall back to the first line of the source's own `<hash>.log`,
+then to the earliest recorded step date, and the result is written back once.
 
 ## 4. Sources
 

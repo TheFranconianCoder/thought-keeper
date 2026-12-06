@@ -243,6 +243,7 @@ func (uc Wiki) Save(ctx context.Context, in WikiPageInput) (WikiPageResult, erro
 		return WikiPageResult{}, err
 	}
 	if uc.Steps != nil {
+		recordImported(ctx, uc.Steps, hash, src.ImportedAt)
 		// UpsertSource keeps a row's existing columns on conflict, so the data goes to the record,
 		// which is the truth and mirrors it into the index.
 		_ = uc.Steps.SetPublished(hash, page.UpdatedAt, entities.DateFromWiki) //nolint:errcheck // the index and the step records are a light; the vault is the truth

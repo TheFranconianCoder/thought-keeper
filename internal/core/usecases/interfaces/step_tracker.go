@@ -40,6 +40,9 @@ type StepTracker interface {
 	// check time: a fetch that answered the same page leaves it alone. The record is the truth and
 	// the index column is what the Sources list orders and filters by.
 	SetChanged(ctx context.Context, hash string, at time.Time) error
+	// SetImported records the source's ARRIVAL once. It survives an index rebuild, so a restore
+	// without index.db does not mark every source as new. A later write never moves it.
+	SetImported(ctx context.Context, hash string, at time.Time) error
 	// SetIdentity records what a source IS — its original kind, the URL it was fetched from, whether
 	// it is a collected link, its detected language and the name it came in under. The object's file
 	// name cannot carry the kind any more (a URL snapshot and a Markdown source are both <hash>.md),

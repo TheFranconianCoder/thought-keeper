@@ -165,6 +165,7 @@ func (m feedMaterializer) write(ctx context.Context, src entities.Source, feed e
 		_ = m.Index.SetSourceLanguage(ctx, src.Hash, language) //nolint:errcheck // the index and the step records are a light; the vault is the truth
 	}
 	if m.Steps != nil {
+		recordImported(ctx, m.Steps, src.Hash, src.ImportedAt)
 		icon := faviconFromMeta(src.Meta)
 		_ = m.Steps.Reset(src.Hash)                                //nolint:errcheck // the index and the step records are a light; the vault is the truth
 		_ = m.Steps.SetLanguage(src.Hash, language)                //nolint:errcheck // the index and the step records are a light; the vault is the truth
