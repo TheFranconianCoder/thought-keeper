@@ -47,3 +47,39 @@ func TestParseSince(t *testing.T) {
 		})
 	}
 }
+
+// TestParseSourceActivity: the zero value is arrival, so every existing caller and every stored
+// command record keeps meaning what it meant. The words are the ones a model or reader writes.
+func TestParseSourceActivity(t *testing.T) {
+	tests := []struct {
+		raw   string
+		want  string
+		error bool
+	}{
+		{raw: "", want: ""},
+		{raw: "added", want: ""},
+		{raw: "new", want: ""},
+		{raw: "arrival", want: ""},
+		{raw: "updated", want: "updated"},
+		{raw: "changed", want: "updated"},
+		{raw: "any", want: "any"},
+		{raw: "both", want: "any"},
+		{raw: "  updated  ", want: "updated"},
+		{raw: "yesterday", error: true},
+	}
+	for _, tt := range tests {
+		got, err := usecases.ParseSourceActivity(tt.raw)
+		if tt.error {
+			if err == nil {
+				t.Fatalf("ParseSourceActivity(%q) = %q, want an error", tt.raw, got)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatalf("ParseSourceActivity(%q): %v", tt.raw, err)
+		}
+		if string(got) != tt.want {
+			t.Fatalf("ParseSourceActivity(%q) = %q, want %q", tt.raw, got, tt.want)
+		}
+	}
+}

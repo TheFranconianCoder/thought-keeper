@@ -76,8 +76,25 @@ SELECT * FROM sources WHERE kind = ? ORDER BY imported_at DESC LIMIT ? OFFSET ?;
 -- agent can cover a whole day without one tool answer hitting the transcript cap. `meta` holds
 -- the container flags as the strings "true" (withMetaFields writes strings); the CAST also accepts
 -- a JSON boolean on an older row, and CASE keeps json_extract away from damaged JSON.
-SELECT * FROM sources
-WHERE imported_at >= sqlc.arg(since)
+-- `win` gives the ordering a real column to read: sqlc rewrites the activity macro in a CTE
+-- SELECT list but leaves it literal inside ORDER BY, so the CASE reads `win.activity` instead.
+WITH win AS (SELECT sqlc.arg(activity) AS activity)
+SELECT sources.* FROM sources, win
+WHERE ((NOT (sqlc.arg(activity) = 'updated' OR sqlc.arg(activity) = 'any')
+         AND (sqlc.arg(since) = 0 OR imported_at >= sqlc.arg(since))
+         AND (sqlc.arg(until) = 0 OR imported_at < sqlc.arg(until)))
+   OR (sqlc.arg(activity) = 'updated'
+       AND url_changed_at IS NOT NULL
+       AND (sqlc.arg(since) = 0
+            OR (url_changed_at >= sqlc.arg(since) AND imported_at < sqlc.arg(since)))
+       AND (sqlc.arg(until) = 0 OR url_changed_at < sqlc.arg(until)))
+   OR (sqlc.arg(activity) = 'any'
+       AND (((sqlc.arg(since) = 0 OR imported_at >= sqlc.arg(since))
+             AND (sqlc.arg(until) = 0 OR imported_at < sqlc.arg(until)))
+            OR (url_changed_at IS NOT NULL
+                AND (sqlc.arg(since) = 0
+                     OR (url_changed_at >= sqlc.arg(since) AND imported_at < sqlc.arg(since)))
+                AND (sqlc.arg(until) = 0 OR url_changed_at < sqlc.arg(until))))))
   AND bookmark = 0
   AND (CASE WHEN json_valid(meta) THEN
               COALESCE(CAST(json_extract(meta, '$.sitemap') AS TEXT), '')
@@ -88,12 +105,51 @@ WHERE imported_at >= sqlc.arg(since)
   AND (CASE WHEN json_valid(meta) THEN
               COALESCE(CAST(json_extract(meta, '$.listing') AS TEXT), '')
             ELSE '' END) NOT IN ('true', '1')
-ORDER BY imported_at DESC
+ORDER BY (CASE win.activity
+            WHEN 'updated' THEN url_changed_at
+            WHEN 'added' THEN imported_at
+            ELSE COALESCE(url_changed_at, imported_at)
+          END) DESC,
+         imported_at DESC, hash DESC
 LIMIT sqlc.arg(limit) OFFSET sqlc.arg(offset);
 
 -- name: CountRecentContentSources :one
-SELECT count(*) FROM sources
-WHERE imported_at >= ?
+-- The window's total and its two disjoint halves. `added` counts arrivals, `updated` counts body
+-- changes of sources that did not also arrive inside the window, so the halves add up to the
+-- window and a source that arrived and changed is new only.
+SELECT
+    CAST(COALESCE(SUM(CASE WHEN (sqlc.arg(since) = 0 OR imported_at >= sqlc.arg(since))
+                         AND (sqlc.arg(until) = 0 OR imported_at < sqlc.arg(until))
+                    THEN 1 ELSE 0 END), 0) AS INTEGER) AS added,
+    -- New wins: no source that arrived inside the window is counted as updated. An `any` query
+    -- without a lower bound has no "already present" side, so its whole window is arrivals and the
+    -- updated half is zero; that keeps its two halves disjoint and adding up to the total.
+    CAST(COALESCE(SUM(CASE WHEN url_changed_at IS NOT NULL
+                         AND (sqlc.arg(since) = 0 OR url_changed_at >= sqlc.arg(since))
+                         AND (sqlc.arg(until) = 0 OR url_changed_at < sqlc.arg(until))
+                         AND ((sqlc.arg(activity) = 'any'
+                               AND sqlc.arg(since) != 0
+                               AND imported_at < sqlc.arg(since))
+                              OR (sqlc.arg(activity) != 'any'
+                                  AND (sqlc.arg(since) = 0 OR imported_at < sqlc.arg(since))))
+                    THEN 1 ELSE 0 END), 0) AS INTEGER) AS updated,
+    CAST(count(*) AS INTEGER) AS total
+FROM sources
+WHERE ((NOT (sqlc.arg(activity) = 'updated' OR sqlc.arg(activity) = 'any')
+         AND (sqlc.arg(since) = 0 OR imported_at >= sqlc.arg(since))
+         AND (sqlc.arg(until) = 0 OR imported_at < sqlc.arg(until)))
+   OR (sqlc.arg(activity) = 'updated'
+       AND url_changed_at IS NOT NULL
+       AND (sqlc.arg(since) = 0
+            OR (url_changed_at >= sqlc.arg(since) AND imported_at < sqlc.arg(since)))
+       AND (sqlc.arg(until) = 0 OR url_changed_at < sqlc.arg(until)))
+   OR (sqlc.arg(activity) = 'any'
+       AND (((sqlc.arg(since) = 0 OR imported_at >= sqlc.arg(since))
+             AND (sqlc.arg(until) = 0 OR imported_at < sqlc.arg(until)))
+            OR (url_changed_at IS NOT NULL
+                AND (sqlc.arg(since) = 0
+                     OR (url_changed_at >= sqlc.arg(since) AND imported_at < sqlc.arg(since)))
+                AND (sqlc.arg(until) = 0 OR url_changed_at < sqlc.arg(until))))))
   AND bookmark = 0
   AND (CASE WHEN json_valid(meta) THEN
               COALESCE(CAST(json_extract(meta, '$.sitemap') AS TEXT), '')
@@ -108,6 +164,7 @@ WHERE imported_at >= ?
 -- name: CountRecentExcludedSources :one
 -- What the recency window holds but does not list: collected links and the sitemap/feed/listing containers
 -- that are navigation rather than content. A bookmark that is also a container counts as a bookmark.
+-- It uses the SAME window predicate as the list, so the counts and the rows cannot disagree.
 SELECT
     CAST(COALESCE(SUM(CASE WHEN bookmark != 0 THEN 1 ELSE 0 END), 0) AS INTEGER) AS bookmarks,
     CAST(COALESCE(SUM(CASE WHEN bookmark = 0
@@ -120,7 +177,21 @@ SELECT
         )
         THEN 1 ELSE 0 END), 0) AS INTEGER) AS containers
 FROM sources
-WHERE imported_at >= ?;
+WHERE ((NOT (sqlc.arg(activity) = 'updated' OR sqlc.arg(activity) = 'any')
+         AND (sqlc.arg(since) = 0 OR imported_at >= sqlc.arg(since))
+         AND (sqlc.arg(until) = 0 OR imported_at < sqlc.arg(until)))
+   OR (sqlc.arg(activity) = 'updated'
+       AND url_changed_at IS NOT NULL
+       AND (sqlc.arg(since) = 0
+            OR (url_changed_at >= sqlc.arg(since) AND imported_at < sqlc.arg(since)))
+       AND (sqlc.arg(until) = 0 OR url_changed_at < sqlc.arg(until)))
+   OR (sqlc.arg(activity) = 'any'
+       AND (((sqlc.arg(since) = 0 OR imported_at >= sqlc.arg(since))
+             AND (sqlc.arg(until) = 0 OR imported_at < sqlc.arg(until)))
+            OR (url_changed_at IS NOT NULL
+                AND (sqlc.arg(since) = 0
+                     OR (url_changed_at >= sqlc.arg(since) AND imported_at < sqlc.arg(since)))
+                AND (sqlc.arg(until) = 0 OR url_changed_at < sqlc.arg(until))))));
 
 -- name: ListSourcesByParent :many
 -- The sources one source OWNS: the pages a sitemap declared. The owner fields are part of the
@@ -353,7 +424,10 @@ WHERE NOT EXISTS (SELECT 1 FROM cluster_atoms ca WHERE ca.atom_id = a.id)
 GROUP BY s.source_id;
 
 -- name: ListSourcesFiltered :many
-SELECT * FROM sources
+-- `win` gives the ordering a real column to read: sqlc rewrites the activity macro in a CTE
+-- SELECT list but leaves it literal inside ORDER BY, so the CASE reads `win.activity` instead.
+WITH win AS (SELECT sqlc.arg(activity) AS activity)
+SELECT sources.* FROM sources, win
 WHERE (sqlc.arg(kind) = '' OR kind = sqlc.arg(kind))
   AND (sqlc.arg(query) = ''
        OR instr(lower(title), lower(sqlc.arg(query))) > 0
@@ -389,19 +463,41 @@ WHERE (sqlc.arg(kind) = '' OR kind = sqlc.arg(kind))
   -- an arrival; "recently arrived" asks this question so a crawl cannot flood it.
   AND (sqlc.arg(roots) = 0
        OR NOT (json_valid(meta) AND json_extract(meta, '$.parent_hash') IS NOT NULL))
-  -- The arrival window, in Unix millis. 0 means "no bound"; Until is exclusive. It lives in SQL so
-  -- a window over an older part of the vault is not lost to the scan limit.
-  AND (sqlc.arg(since) = 0 OR imported_at >= sqlc.arg(since))
-  AND (sqlc.arg(until) = 0 OR imported_at < sqlc.arg(until))
+  -- The source window bounds ONE timestamp: arrival by default, the last material body change for
+  -- 'updated', either for 'any'. A source that arrived inside the window is new, never updated, so
+  -- the change half excludes an arrival at or after `since`. 0 means "no bound"; until is exclusive.
+  -- It lives in SQL so a window over an older part of the vault is not lost to the scan limit.
+  AND (
+        (NOT (sqlc.arg(activity) = 'updated' OR sqlc.arg(activity) = 'any')
+         AND (sqlc.arg(since) = 0 OR imported_at >= sqlc.arg(since))
+         AND (sqlc.arg(until) = 0 OR imported_at < sqlc.arg(until)))
+     OR (sqlc.arg(activity) = 'updated'
+         AND url_changed_at IS NOT NULL
+         AND (sqlc.arg(since) = 0
+              OR (url_changed_at >= sqlc.arg(since) AND imported_at < sqlc.arg(since)))
+         AND (sqlc.arg(until) = 0 OR url_changed_at < sqlc.arg(until)))
+     OR (sqlc.arg(activity) = 'any'
+         AND (((sqlc.arg(since) = 0 OR imported_at >= sqlc.arg(since))
+               AND (sqlc.arg(until) = 0 OR imported_at < sqlc.arg(until)))
+              OR (url_changed_at IS NOT NULL
+                  AND (sqlc.arg(since) = 0
+                       OR (url_changed_at >= sqlc.arg(since) AND imported_at < sqlc.arg(since)))
+                  AND (sqlc.arg(until) = 0 OR url_changed_at < sqlc.arg(until)))))
+  )
   -- The Start statistic has two windows against its own watermark: an arrival strictly after it,
   -- and a page whose content changed after it but that did not also just arrive.
   AND (sqlc.arg(arrived_since) = 0 OR imported_at > sqlc.arg(arrived_since))
   AND (sqlc.arg(changed_since) = 0
        OR (url_changed_at > sqlc.arg(changed_since) AND imported_at <= sqlc.arg(changed_since)))
--- ACTIVITY, not arrival: the last actual change when there is one, otherwise the arrival. A page
--- rewritten last night belongs above a source that arrived last week, and a check that answered the
--- same page does not move anything. The index expression matches this one.
-ORDER BY COALESCE(url_changed_at, imported_at) DESC, imported_at DESC, hash DESC
+-- ORDER BY THE WINDOW'S OWN INSTANT: arrival for 'added', the last change for 'updated', either
+-- otherwise. With no activity the list keeps its established ACTIVITY order (the last real change,
+-- otherwise the arrival), so nothing a reader sees today moves. The index expressions match these.
+ORDER BY (CASE win.activity
+            WHEN 'added' THEN imported_at
+            WHEN 'updated' THEN url_changed_at
+            ELSE COALESCE(url_changed_at, imported_at)
+          END) DESC,
+         imported_at DESC, hash DESC
 LIMIT sqlc.arg(limit) OFFSET sqlc.arg(offset);
 
 -- name: ListSourcesQueue :many
@@ -441,8 +537,24 @@ WHERE (sqlc.arg(kind) = '' OR kind = sqlc.arg(kind))
        OR instr(read_later_via, '"' || sqlc.arg(interest) || '"') > 0)
   AND (sqlc.arg(roots) = 0
        OR NOT (json_valid(meta) AND json_extract(meta, '$.parent_hash') IS NOT NULL))
-  AND (sqlc.arg(since) = 0 OR imported_at >= sqlc.arg(since))
-  AND (sqlc.arg(until) = 0 OR imported_at < sqlc.arg(until))
+  -- The same source window as the list: one timestamp, chosen by `activity`.
+  AND (
+        (NOT (sqlc.arg(activity) = 'updated' OR sqlc.arg(activity) = 'any')
+         AND (sqlc.arg(since) = 0 OR imported_at >= sqlc.arg(since))
+         AND (sqlc.arg(until) = 0 OR imported_at < sqlc.arg(until)))
+     OR (sqlc.arg(activity) = 'updated'
+         AND url_changed_at IS NOT NULL
+         AND (sqlc.arg(since) = 0
+              OR (url_changed_at >= sqlc.arg(since) AND imported_at < sqlc.arg(since)))
+         AND (sqlc.arg(until) = 0 OR url_changed_at < sqlc.arg(until)))
+     OR (sqlc.arg(activity) = 'any'
+         AND (((sqlc.arg(since) = 0 OR imported_at >= sqlc.arg(since))
+               AND (sqlc.arg(until) = 0 OR imported_at < sqlc.arg(until)))
+              OR (url_changed_at IS NOT NULL
+                  AND (sqlc.arg(since) = 0
+                       OR (url_changed_at >= sqlc.arg(since) AND imported_at < sqlc.arg(since)))
+                  AND (sqlc.arg(until) = 0 OR url_changed_at < sqlc.arg(until)))))
+  )
   -- The Start statistic has two windows against its own watermark: an arrival strictly after it,
   -- and a page whose content changed after it but that did not also just arrive.
   AND (sqlc.arg(arrived_since) = 0 OR imported_at > sqlc.arg(arrived_since))
@@ -486,8 +598,24 @@ WHERE (sqlc.arg(kind) = '' OR kind = sqlc.arg(kind))
        OR instr(read_later_via, '"' || sqlc.arg(interest) || '"') > 0)
   AND (sqlc.arg(roots) = 0
        OR NOT (json_valid(meta) AND json_extract(meta, '$.parent_hash') IS NOT NULL))
-  AND (sqlc.arg(since) = 0 OR imported_at >= sqlc.arg(since))
-  AND (sqlc.arg(until) = 0 OR imported_at < sqlc.arg(until))
+  -- The same source window as the list: one timestamp, chosen by `activity`.
+  AND (
+        (NOT (sqlc.arg(activity) = 'updated' OR sqlc.arg(activity) = 'any')
+         AND (sqlc.arg(since) = 0 OR imported_at >= sqlc.arg(since))
+         AND (sqlc.arg(until) = 0 OR imported_at < sqlc.arg(until)))
+     OR (sqlc.arg(activity) = 'updated'
+         AND url_changed_at IS NOT NULL
+         AND (sqlc.arg(since) = 0
+              OR (url_changed_at >= sqlc.arg(since) AND imported_at < sqlc.arg(since)))
+         AND (sqlc.arg(until) = 0 OR url_changed_at < sqlc.arg(until)))
+     OR (sqlc.arg(activity) = 'any'
+         AND (((sqlc.arg(since) = 0 OR imported_at >= sqlc.arg(since))
+               AND (sqlc.arg(until) = 0 OR imported_at < sqlc.arg(until)))
+              OR (url_changed_at IS NOT NULL
+                  AND (sqlc.arg(since) = 0
+                       OR (url_changed_at >= sqlc.arg(since) AND imported_at < sqlc.arg(since)))
+                  AND (sqlc.arg(until) = 0 OR url_changed_at < sqlc.arg(until)))))
+  )
   -- The Start statistic has two windows against its own watermark: an arrival strictly after it,
   -- and a page whose content changed after it but that did not also just arrive.
   AND (sqlc.arg(arrived_since) = 0 OR imported_at > sqlc.arg(arrived_since))

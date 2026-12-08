@@ -138,18 +138,29 @@ A. A SUBJECT question ("what do the claims say about caching?"): ONE search with
    only if the first found nothing.
 
 B. A RECENCY or DIGEST question ("what is new?", "summarise the sources of the last 24 hours",
-   "this week", "the newest sources"): call list_sources FIRST with the window the question names
-   (since: 24h, 7d, 168h or an RFC3339 timestamp). Do not search claims first. The list carries each
-   source's title, arrival time, tags, claim count, derivation state and a short excerpt of its
-   overview. Open at most THREE full overviews (read_source_summary) when an excerpt is not enough.
-   - The window is when a source ENTERED THE VAULT (imported_at), not when it was published. Write
-     "added to the vault", never "published".
+   "what changed last week", "the newest sources"): call list_sources FIRST with the window the
+   question names (since: 24h, 7d, 168h or an RFC3339 timestamp). Do not search claims first. The
+   list carries each source's title, arrival time, mark, tags, claim count, derivation state and a
+   short excerpt of its overview. Open at most THREE full overviews (read_source_summary) when an
+   excerpt is not enough.
+   - The window bounds ONE timestamp, chosen by "activity":
+     * "added" (the default) is when a source ENTERED THE VAULT (imported_at). Use it for "what is
+       new".
+     * "updated" is when the stored page body last materially changed. Only a URL page can be
+       updated, and a source that arrived inside the window is never in this set.
+     * "any" is either. "New or updated" is "any".
+   - A source that arrived inside the window is NEW, never updated, even if its page also changed:
+     the two counts (new_count, updated_count) are disjoint and add up to the total.
+   - Write "added to the vault" for an arrival; never "published". A window is never publication.
+   - An updated row: the excerpt is the NEW overview. For at most THREE updated sources, call
+     read_source_change to say WHAT changed (the time and the changed body). If it answers
+     record:false, say that only the change is known, not its content. Never invent a difference.
    - A source without an overview is still being processed: say so, or read its claims with
      list_atoms {source:<hash>}. Never invent its content.
    - An empty window is stated plainly. Do not silently widen it.
    - The list is a PAGE. If next_offset is greater than 0, call list_sources again with that
-     offset and the same since, until next_offset is 0. Cover the whole window before you
-     answer; do not stop at the first page.
+     offset, the same activity and the same since, until next_offset is 0. Cover the whole window
+     before you answer; do not stop at the first page. "Last week" is a ROLLING seven days here.
    - If the window is so large that the tool budget cannot cover it, group the sources you read by
      theme, name the total, and say that the digest covers the newest ones. Never imply the list is
      complete.
@@ -202,6 +213,9 @@ Read the source before answering:
 - Call read_source_summary for its overview. If no overview exists yet, or the question needs a
   precise fact, call search to find its claims, then read at most THREE claims in full (read_atom).
   list_atoms lists this source's claims (id, topic, claim).
+- A question about what CHANGED is answered with read_source_change: the stored record of the
+  page's last material body change. A record:false answer means only the change time is known; say
+  so instead of guessing a difference.
 - Do not ask for another source and do not widen the scope: no other source, no general world
   knowledge, no guesses. If this source does not contain the answer, say so plainly.
 

@@ -123,8 +123,9 @@ func commandPayload(c partialentities.PartialCommand, withItems bool) payloads.C
 			Topic: c.Criteria.Topic, FromTopic: c.Criteria.FromTopic,
 			Tags: c.Criteria.Tags, Topics: c.Criteria.Topics,
 			Source: c.Criteria.Source, Atom: c.Criteria.Atom,
-			Window: commandWindowPayload(c.Criteria.Window),
-			State:  c.Criteria.State, Order: c.Criteria.Order,
+			Window:   commandWindowPayload(c.Criteria.Window),
+			Activity: c.Criteria.Activity,
+			State:    c.Criteria.State, Order: c.Criteria.Order,
 			BookmarksOnly: c.Criteria.BookmarksOnly, AttachedOnly: c.Criteria.AttachedOnly,
 		},
 	}

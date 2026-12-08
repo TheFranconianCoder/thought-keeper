@@ -34,6 +34,7 @@ Answer with exactly one JSON object and nothing else.
   "from_topic": "ONE existing claim topic, for SOURCES whose claims are about a subject",
   "topic": "ONE existing claim topic, for a CLAIM list",
   "window": "today" | "yesterday" | "this-week" | "last-week" | "this-month" | "last-month" | "last-<N>h" | "last-<N>d" | "last-<N>w" | "last-<N>m" | "YYYY-MM-DD..YYYY-MM-DD",
+  "activity": "added" | "updated" | "any",
   "state": "open" | "failed" | "done",
   "order": "newest" | "oldest" | "title",
   "bookmarks": true,
@@ -77,6 +78,11 @@ THE LENSES:
 TIME:
 - The vault knows ARRIVAL, not publication. A window is when a source was added to the vault, when a
   claim was written, or when a wiki page was last edited. Never invent a publication date.
+- A source window bounds ONE timestamp, chosen by "activity": "added" (the default) is arrival,
+  "updated" is the last material CONTENT change of a URL page, "any" is either. "New or updated",
+  "added or changed" and the like are "any". Leave "activity" empty for a plain arrival window.
+- A source that arrived inside the window is NEW, never updated, even if its page also changed.
+  A title correction, a fetch that answered the same page and a wiki page edit are not changes.
 - Calendar terms use the reader's local calendar: "today" = local midnight to now, "yesterday" =
   the previous local calendar day, "this-week" = Monday to now, "last-week" = the previous Monday
   to Sunday, "this-month"/"last-month" = the local calendar month.

@@ -31,6 +31,7 @@ func fixture() entities.Command {
 		CreatedAt:  time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC),
 		Criteria: entities.CommandCriteria{
 			Tag: "cloud", FromTopic: "cloud", Kind: "pdf", State: entities.CommandStateOpen,
+			Activity: entities.SourceActivityAny,
 			Window: entities.CommandWindow{
 				Spec: "last-week", Timezone: "Europe/Berlin",
 				From: time.Date(2026, 10, 26, 0, 0, 0, 0, time.UTC),
@@ -71,6 +72,16 @@ func TestStoreRoundTrip(t *testing.T) {
 	if got.Criteria.FromTopic != "cloud" {
 		t.Fatalf("from_topic did not survive: %+v", got.Criteria)
 	}
+	if got.Criteria.Activity != entities.SourceActivityAny {
+		t.Fatalf("activity did not survive: %+v", got.Criteria)
+	}
+	raw, err := os.ReadFile(filepath.Join(root, commands.Path(want.ID)))
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if !strings.Contains(string(raw), "activity: any") {
+		t.Fatalf("the record does not name the activity:\n%s", raw)
+	}
 	if got.Resolution != "filter" || got.Rationale == "" || len(got.Notes) != 1 {
 		t.Fatalf("the reading did not survive: resolution=%q rationale=%q notes=%v",
 			got.Resolution, got.Rationale, got.Notes)
@@ -83,6 +94,50 @@ func TestStoreRoundTrip(t *testing.T) {
 	}
 	if got.Took != want.Took {
 		t.Fatalf("took = %v, want %v", got.Took, want.Took)
+	}
+}
+
+// The activity is part of the criteria a command was read as: a reloaded "updated" request must not
+// fall back to "added", so the banner names the same window the URL resolves.
+func TestStoreRoundTripActivityUpdated(t *testing.T) {
+	root := t.TempDir()
+	store := commands.New(root)
+	want := fixture()
+	want.Criteria.Activity = entities.SourceActivityUpdated
+	if err := store.Write(context.Background(), want); err != nil {
+		t.Fatalf("Write: %v", err)
+	}
+	got, err := store.Get(context.Background(), want.ID)
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if got.Criteria.Activity != entities.SourceActivityUpdated {
+		t.Fatalf("activity = %q, want %q", got.Criteria.Activity, entities.SourceActivityUpdated)
+	}
+}
+
+// A record written before the activity dimension existed carries no key; it reads as arrival.
+func TestStoreDecodesLegacyRecordAsArrival(t *testing.T) {
+	root := t.TempDir()
+	store := commands.New(root)
+	want := fixture()
+	want.Criteria.Activity = entities.SourceActivityAdded
+	if err := store.Write(context.Background(), want); err != nil {
+		t.Fatalf("Write: %v", err)
+	}
+	raw, err := os.ReadFile(filepath.Join(root, commands.Path(want.ID)))
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if strings.Contains(string(raw), "activity:") {
+		t.Fatalf("an arrival record should carry no activity key:\n%s", raw)
+	}
+	got, err := store.Get(context.Background(), want.ID)
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if got.Criteria.Activity != entities.SourceActivityAdded {
+		t.Fatalf("activity = %q, want arrival", got.Criteria.Activity)
 	}
 }
 

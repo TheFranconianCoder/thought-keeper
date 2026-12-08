@@ -205,9 +205,10 @@ func (f *fakeIndex) ListSources(_ context.Context, filter entities.SourceFilter,
 	return all, nil
 }
 
-// ListRecentSources mirrors the window: content sources newest first, bookmarks and containers
-// counted but not listed.
-func (f *fakeIndex) ListRecentSources(_ context.Context, since time.Time, limit, offset int) (interfaces.RecentSources, error) {
+// ListRecentSources mirrors the window: one timestamp chosen by activity, content sources newest
+// first, bookmarks and containers counted but not listed. The update half excludes an arrival
+// inside the window, so the two halves are disjoint.
+func (f *fakeIndex) ListRecentSources(_ context.Context, activity entities.SourceActivity, since, until time.Time, limit, offset int) (interfaces.RecentSources, error) {
 	var out interfaces.RecentSources
 	if limit <= 0 {
 		limit = 8
@@ -215,14 +216,45 @@ func (f *fakeIndex) ListRecentSources(_ context.Context, since time.Time, limit,
 	if offset < 0 {
 		offset = 0
 	}
+	inWindow := func(t time.Time) bool {
+		if t.IsZero() {
+			return false
+		}
+		if !since.IsZero() && t.Before(since) {
+			return false
+		}
+		if !until.IsZero() && !t.Before(until) {
+			return false
+		}
+		return true
+	}
+	changed := func(s entities.Source) bool {
+		if s.URLChanged.IsZero() || !inWindow(s.URLChanged) {
+			return false
+		}
+		return since.IsZero() || s.ImportedAt.Before(since)
+	}
+	arrived := func(s entities.Source) bool { return inWindow(s.ImportedAt) }
+	included := func(s entities.Source) bool {
+		switch activity {
+		case entities.SourceActivityUpdated:
+			return changed(s)
+		case entities.SourceActivityAny:
+			return arrived(s) || changed(s)
+		default:
+			return arrived(s)
+		}
+	}
 	all := make([]entities.Source, 0, len(f.m))
 	for _, s := range f.m {
 		all = append(all, s)
 	}
-	sort.SliceStable(all, func(i, j int) bool { return all[i].ImportedAt.After(all[j].ImportedAt) })
+	sort.SliceStable(all, func(i, j int) bool {
+		return activityInstant(all[i], activity).After(activityInstant(all[j], activity))
+	})
 	content := 0
 	for _, s := range all {
-		if !since.IsZero() && s.ImportedAt.Before(since) {
+		if !included(s) {
 			continue
 		}
 		switch {
@@ -232,6 +264,11 @@ func (f *fakeIndex) ListRecentSources(_ context.Context, since time.Time, limit,
 			out.Containers++
 		default:
 			out.Total++
+			if arrived(s) {
+				out.Added++
+			} else {
+				out.Updated++
+			}
 			if content >= offset && len(out.Sources) < limit {
 				out.Sources = append(out.Sources, s)
 			}
@@ -239,6 +276,20 @@ func (f *fakeIndex) ListRecentSources(_ context.Context, since time.Time, limit,
 		}
 	}
 	return out, nil
+}
+
+func activityInstant(s entities.Source, activity entities.SourceActivity) time.Time {
+	switch activity {
+	case entities.SourceActivityUpdated:
+		return s.URLChanged
+	case entities.SourceActivityAny:
+		if s.URLChanged.After(s.ImportedAt) {
+			return s.URLChanged
+		}
+		return s.ImportedAt
+	default:
+		return s.ImportedAt
+	}
 }
 
 func (f *fakeIndex) DeleteSourceByHash(_ context.Context, hash string) error {

@@ -103,7 +103,8 @@ var commandStopwords = map[string]bool{
 	"ihr": true, "ihre": true, "deren": true, "dessen": true, "we": true, "our": true, "us": true,
 	"dieser": true, "diese": true, "diesem": true, "diesen": true,
 	"dieses": true, "this": true, "these": true,
-	"a": true, "added": true, "all": true, "alle": true, "allen": true, "alles": true,
+	"a": true, "added": true, "aktualisiert": true, "aktualisierte": true, "aktualisierten": true,
+	"aktualisierter": true, "all": true, "alle": true, "allen": true, "alles": true,
 	"alphabetisch": true, "als": true, "an": true, "and": true, "angehaengt": true, "angehängt": true,
 	"are": true, "atom": true, "atoms": true, "attached": true, "auch": true, "auf": true,
 	"aus": true, "bitte": true, "bookmarks": true, "by": true, "claim": true, "claims": true, "complete": true,
@@ -111,8 +112,8 @@ var commandStopwords = map[string]bool{
 	"der": true, "des": true, "destilliert": true, "did": true, "die": true, "distilled": true,
 	"do": true, "does": true, "done": true,
 	"ein": true, "eine": true, "einem": true, "einen": true, "einer": true, "failed": true,
-	"fehlgeschlagen": true, "fertig": true, "find": true, "finde": true, "for": true, "frage": true,
-	"from": true, "question": true,
+	"changed": true, "fehlgeschlagen": true, "fertig": true, "find": true, "finde": true,
+	"for": true, "frage": true, "from": true, "geaendert": true, "geändert": true, "question": true,
 	"fuer": true, "für": true, "habe": true, "haben": true, "has": true, "hat": true,
 	"have": true, "hinzugefuegt": true, "hinzugefügt": true, "hinzugekommen": true, "hour": true, "hours": true,
 	"i": true, "ich": true, "im": true, "in": true, "is": true, "ist": true,
@@ -126,8 +127,10 @@ var commandStopwords = map[string]bool{
 	"search": true, "show": true, "sind": true, "source": true, "sources": true, "still": true,
 	"stunde": true, "stunden": true, "such": true, "suche": true, "tag": true, "tage": true,
 	"tagen": true, "text": true, "the": true, "titel": true, "title": true, "to": true,
-	"und": true, "url": true, "urls": true, "vom": true, "von": true, "war": true,
+	"updated": true,
+	"und":     true, "url": true, "urls": true, "vom": true, "von": true, "war": true,
 	"waren": true, "was": true, "week": true, "weeks": true, "welche": true, "welcher": true,
+	"wurde": true, "wurden": true,
 	"what":    true,
 	"welches": true, "were": true, "which": true, "with": true, "without": true, "woche": true,
 	"wochen": true, "yet": true, "zeig": true, "zeige": true, "zum": true, "zur": true,
@@ -312,6 +315,16 @@ func ParseCommand(text string, refs CommandRefs) (ParsedCommand, error) {
 			out.Criteria.AttachedOnly = true
 			recognised = true
 		}
+		// The ACTIVITY dimension: which timestamp the window bounds. The plural phrase is checked
+		// first, because "neu oder aktualisiert" must not be read as "aktualisiert" alone.
+		if containsAny(lower, "neu oder aktualisiert", "neu oder geändert", "neu oder geaendert",
+			"new or updated", "added or updated", "added or changed", "new or changed") {
+			out.Criteria.Activity = entities.SourceActivityAny
+			recognised = true
+		} else if containsAny(lower, "aktualisiert", "geändert", "geaendert", "updated", "changed") {
+			out.Criteria.Activity = entities.SourceActivityUpdated
+			recognised = true
+		}
 		if containsAny(lower, "nicht destilliert", "noch nicht destilliert", "not distilled",
 			"noch offen", "still open", "pending") {
 			out.Criteria.State = entities.CommandStateOpen
@@ -390,6 +403,7 @@ func ParseCommand(text string, refs CommandRefs) (ParsedCommand, error) {
 		(out.Criteria.Tag != "" || out.Criteria.Kind != "" || out.Criteria.State != entities.CommandStateAny ||
 			out.Criteria.BookmarksOnly || out.Criteria.AttachedOnly ||
 			out.Criteria.Source != "" || out.Criteria.Atom != "" ||
+			out.Criteria.Activity != entities.SourceActivityAdded ||
 			!out.Criteria.Window.Empty()) {
 		out.Route = "filter"
 	}

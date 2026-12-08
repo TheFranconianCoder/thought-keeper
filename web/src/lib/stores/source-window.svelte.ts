@@ -86,6 +86,9 @@ class SourceWindowStore {
       favoriteOnly: next.favoriteOnly ? true : undefined,
       readLaterOnly: next.readLaterOnly ? true : undefined,
       interest: next.interest || undefined,
+      activity: next.activity || undefined,
+      since: next.since || undefined,
+      until: next.until || undefined,
     };
     const key = JSON.stringify(filter);
     if (key === this.filterKey) return;

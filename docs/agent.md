@@ -18,7 +18,7 @@ task.
 | Operation | Tools |
 | --- | --- |
 | Distill (one part) | `read_source_node` |
-| Query | `list_topics`, `search` (claims), `read_atom`, `list_atoms`, `list_sources`, `read_source_summary` |
+| Query | `list_topics`, `search` (claims), `read_atom`, `list_atoms`, `list_sources`, `read_source_summary`, `read_source_change` |
 | Lint (semantic, planned) | the query set plus `report_finding` |
 | Tag / vocabulary | none — one bounded completion, answer as JSON |
 | Summary (one source) | none — one bounded completion, answer as Markdown prose |
@@ -35,12 +35,21 @@ gets the subjects it names instead of a slice of the alphabet. The answer is a *
 Ask), and an unfiltered catalog was once answered as a truncated JSON array. A vault that has not
 built a shelf yet (its catalog is below the target) is answered from the catalog, unfiltered.
 
-`list_sources` reads a **recency window**: the newest content sources by vault arrival
-(`imported_at`), with a short excerpt of each overview. It is **paged**: a page carries
-`next_offset`, and the model asks for the next page with `offset` until the window is read.
+`list_sources` reads a **recency window** over **one timestamp**, chosen by `activity`: arrival
+(`imported_at`, the default), the last material body change of a URL page (`url_changed_at`), or
+either (`any`). A source that arrived inside the window is **new**, never updated, so the two sets are
+disjoint and `new_count + updated_count == total`. Only a URL page can be updated; a title
+correction, a fetch that answered the same page and a wiki page edit are not changes. Each row
+carries a `mark` (`new` or `updated`) and an updated row also carries `changed_at`; every row has a
+short excerpt of its overview. It is **paged**: a page carries `next_offset`, and the model asks for
+the next page with `offset`, the same `activity` and the same `since`, until the window is read.
 Bookmarks and sitemap/feed/listing containers are counted, never listed — they have no derivation to
 summarise. `read_source_summary` opens one overview in full; when none has been written yet it
 returns the source's claims (or its derivation state while the source is still being processed).
+`read_source_change` reads what actually changed: `<hash>.changes.md` (time, title before and after,
+a diff of the readable body), capped at 4 000 bytes. The model calls it for at most three updated
+sources in a digest; a missing record answers `record: false` with the known change time, never an
+invented difference.
 
 ## 2. The transcript stays bounded
 
@@ -150,16 +159,20 @@ per part.
   (`read_atom`). A second search only when the first found nothing. A search answer is a **page**
   (`limit` 8, `next_offset`): the model follows the offset only while the page does not cover the
   sub-question, and refines the query instead of walking the tail.
-- **A recency or digest question** ("what is new?", "summarise the sources of the last 24 hours"):
-  `list_sources` first, with the window the question named (`since` as `24h`, `7d` or an RFC3339
-  timestamp). The list carries each source's title, arrival time, tags, claim count, derivation
-  state and a short excerpt of its overview. Open at most three full overviews
-  (`read_source_summary`) when an excerpt is not enough. A source without an overview is still being
-  processed: say so, or read its claims with `list_atoms {source}` — never invent its content.
-  - The window is **vault arrival** (`imported_at`). A source also carries the date it declares for
-    itself (`published_at`, with the layer that found it), which the list shows: the answer may name
-    that date, but it never reorders or filters the window — "added to the vault" stays what the
-    window means.
+- **A recency or digest question** ("what is new?", "what changed last week?", "summarise the
+  sources of the last 24 hours"): `list_sources` first, with the window the question named (`since`
+  as `24h`, `7d` or an RFC3339 timestamp). The list carries each source's title, arrival time,
+  `mark`, tags, claim count, derivation state and a short excerpt of its overview. Open at most
+  three full overviews (`read_source_summary`) when an excerpt is not enough, and at most three
+  change records (`read_source_change`) to say what changed. A source without an overview is still
+  being processed: say so, or read its claims with `list_atoms {source}` — never invent its content.
+  - The window bounds **one timestamp**, chosen by `activity`: `added` (arrival, the default),
+    `updated` (the last material body change of a URL page) or `any` ("new or updated"). A source
+    that arrived inside the window is new, never updated, even if its page also changed. Ask's
+    window is **rolling**: `7d` is the last seven days, because Ask has no reader timezone.
+  - The vault never windows on publication. A source carries the date it declares for itself
+    (`published_at`, with the layer that found it), which the list shows: the answer may name that
+    date, but it never reorders or filters the window.
   - An empty window is stated plainly; it is never widened silently.
   - The list is a **page**: while `next_offset` is greater than zero the model asks for it, with the
     same `since`, until the whole window has been read. Stopping at the first page is not a digest.
@@ -172,9 +185,10 @@ per part.
 A question can be **scoped to one source** — the Ask action on a source page. The source hash travels
 with the run: the system prompt names it and every tool is restricted to that source. `list_topics`
 and `list_sources` are not offered; `search` is the same lexical ladder with a provenance filter;
-`list_atoms` and `read_source_summary` are pinned to the source; `read_atom` refuses a claim that does
-not come from it and omits cluster peers (a peer may belong to another source). If that one source
-does not contain the answer, the answer says so; it never widens the scope silently.
+`list_atoms`, `read_source_summary` and `read_source_change` are pinned to the source; `read_atom`
+refuses a claim that does not come from it and omits cluster peers (a peer may belong to another
+source). A question about what changed in the open source is answered from its change record. If that
+one source does not contain the answer, the answer says so; it never widens the scope silently.
 
 The answer cites **claims** as `[[claim:<id>|short claim text]]` and a **source's overview** as
 `[[source:<hash>|<source title>]]`. A claim citation supports a precise statement; a source citation

@@ -7,8 +7,10 @@ import (
 	"io"
 	"log/slog"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/oklog/ulid/v2"
 
@@ -72,6 +74,10 @@ const (
 	recentSourceLimit    = 8
 	overviewExcerptChars = 400
 	summaryReadChars     = 5000
+	// changeRecordBytes is the most of a <hash>.changes.md record one tool answer carries. The
+	// record is a cache of a write that already happened, not a stream: a whole page diff can be
+	// huge, and the model needs enough to say WHAT changed, not the whole file.
+	changeRecordBytes    = 4000
 	claimFallbackLimit   = 20
 	sourceClaimListLimit = 30
 
@@ -337,27 +343,40 @@ func (uc Query) AskScoped(ctx context.Context, runID ulid.ULID, question, source
 			Def: interfaces.AgentToolDef{
 				Name: "list_sources",
 				Description: "List the newest SOURCES in the vault, optionally within a time window. " +
-					"START HERE for questions about what is new, recent or \"the last 24 hours\" — do not " +
-					"search claims first. `since` accepts an RFC3339 timestamp or a duration back from " +
-					"now such as 24h, 7d or 168h; omit it for the newest sources without a window. Returns " +
-					"a page of sources: hash, title, arrival time, kind, tags, claim count, derivation " +
-					"state and a short excerpt of the overview, plus the window's total. If `next_offset` " +
-					"is greater than 0, call the tool again with that offset to read the rest of the " +
-					"window. Bookmarks and sitemap/feed containers are counted but not listed: they have " +
-					"no overview. The window is VAULT ARRIVAL, not the publication date.",
-				Parameters: json.RawMessage(`{"type":"object","properties":{"since":{"type":"string"},"limit":{"type":"integer"},"offset":{"type":"integer"}}}`),
+					"START HERE for questions about what is new, recent, changed or \"the last 24 hours\" — " +
+					"do not search claims first. `activity` chooses WHICH timestamp `since` bounds: " +
+					"\"added\" (default) is when a source entered the vault, \"updated\" is when its stored " +
+					"page body last materially changed, and \"any\" is either. A source that arrived inside " +
+					"the window is NEW, never updated, even when its page also changed; only a URL page can " +
+					"be updated. `since` accepts an RFC3339 timestamp or a duration back from now such as " +
+					"24h, 7d or 168h; omit it for the newest sources without a window. Returns a page of " +
+					"sources: hash, title, arrival time, mark (new or updated), kind, tags, claim count, " +
+					"derivation state and a short excerpt of the overview, plus the window's total and its " +
+					"new/updated counts. If `next_offset` is greater than 0, call the tool again with that " +
+					"offset to read the rest of the window. Bookmarks and sitemap/feed containers are " +
+					"counted but not listed: they have no overview. The window is never the publication date.",
+				Parameters: json.RawMessage(`{"type":"object","properties":{` +
+					`"activity":{"type":"string","description":"added (default), updated or any"},` +
+					`"since":{"type":"string"},` +
+					`"limit":{"type":"integer"},` +
+					`"offset":{"type":"integer"}}}`),
 			},
 			Run: func(ctx context.Context, args json.RawMessage) (string, error) {
 				var in struct {
-					Since  string `json:"since"`
-					Limit  int    `json:"limit"`
-					Offset int    `json:"offset"`
+					Activity string `json:"activity"`
+					Since    string `json:"since"`
+					Limit    int    `json:"limit"`
+					Offset   int    `json:"offset"`
 				}
 				if err := json.Unmarshal(args, &in); err != nil {
 					return "", err
 				}
 				if uc.Index == nil {
 					return "", fmt.Errorf("the source index is not configured")
+				}
+				activity, err := ParseSourceActivity(in.Activity)
+				if err != nil {
+					return "", err
 				}
 				since, err := ParseSince(in.Since, uc.Clock.Now())
 				if err != nil {
@@ -371,22 +390,29 @@ func (uc Query) AskScoped(ctx context.Context, runID ulid.ULID, question, source
 					limit = recentSourceLimit
 				}
 				offset := max(in.Offset, 0)
-				recent, err := uc.Index.ListRecentSources(ctx, since, limit, offset)
+				recent, err := uc.Index.ListRecentSources(ctx, activity, since, time.Time{}, limit, offset)
 				if err != nil {
 					return "", err
 				}
 				sources := make([]map[string]any, 0, len(recent.Sources))
 				for _, src := range recent.Sources {
 					state := src.Steps.State(entities.StepDistill)
+					mark := recentSourceMark(src, activity, since)
 					item := map[string]any{
 						"hash":        src.Hash,
 						"title":       sourceLabel(src),
 						"kind":        string(src.Kind),
 						"imported_at": src.ImportedAt.UTC().Format(time.RFC3339),
+						"mark":        mark,
 						"tags":        src.AllTags(),
 						"atoms":       src.AtomCount,
 						"distill":     string(state),
 						"overview":    false,
+					}
+					// The change time is only meaningful on an updated row; an arrival carries no
+					// change and must not look as if it had one.
+					if mark == "updated" && !src.URLChanged.IsZero() {
+						item["changed_at"] = src.URLChanged.UTC().Format(time.RFC3339)
 					}
 					// An overview is written after a COMPLETE distill. A stale or failed step can
 					// leave an older summary behind; reading it would describe a text that is no
@@ -405,15 +431,32 @@ func (uc Query) AskScoped(ctx context.Context, runID ulid.ULID, question, source
 				if offset+len(recent.Sources) < recent.Total {
 					nextOffset = offset + len(recent.Sources)
 				}
+				newCount, updatedCount := recent.Added, recent.Updated
+				switch activity {
+				case entities.SourceActivityAdded:
+					updatedCount = 0
+				case entities.SourceActivityUpdated:
+					newCount = 0
+				case entities.SourceActivityAny:
+					// Without a lower bound every listed row is an arrival, so nothing is updated
+					// and the two counts stay disjoint and add up to the total.
+					if since.IsZero() {
+						newCount = recent.Total
+						updatedCount = 0
+					}
+				}
 				res := map[string]any{
-					"sources":     sources,
-					"count":       len(sources),
-					"total":       recent.Total,
-					"offset":      offset,
-					"next_offset": nextOffset,
-					"bookmarks":   recent.Bookmarks,
-					"containers":  recent.Containers,
-					"now":         uc.Clock.Now().UTC().Format(time.RFC3339),
+					"sources":       sources,
+					"count":         len(sources),
+					"activity":      sourceActivityLabel(activity),
+					"total":         recent.Total,
+					"new_count":     newCount,
+					"updated_count": updatedCount,
+					"offset":        offset,
+					"next_offset":   nextOffset,
+					"bookmarks":     recent.Bookmarks,
+					"containers":    recent.Containers,
+					"now":           uc.Clock.Now().UTC().Format(time.RFC3339),
 				}
 				if !since.IsZero() {
 					res["since"] = since.UTC().Format(time.RFC3339)
@@ -492,6 +535,65 @@ func (uc Query) AskScoped(ctx context.Context, runID ulid.ULID, question, source
 					} else if state != entities.StepOK {
 						res["note"] = "This source is still being derived; its content is not ready to summarise."
 					}
+				}
+				out, mErr := json.Marshal(res)
+				if mErr != nil {
+					return "", mErr
+				}
+				return string(out), nil
+			},
+		},
+		{
+			Def: interfaces.AgentToolDef{
+				Name: "read_source_change",
+				Description: "Read WHAT changed in one URL source, by hash. It returns the stored change " +
+					"record of the page's last material body change (time, title before and after, a " +
+					"diff of the readable body). Use it for at most THREE updated sources in a digest. " +
+					"A source without a record answers record:false with the known change time — never " +
+					"reconstruct a difference from the new text alone.",
+				Parameters: json.RawMessage(`{"type":"object","properties":{"hash":{"type":"string"}},"required":["hash"]}`),
+			},
+			Run: func(ctx context.Context, args json.RawMessage) (string, error) {
+				var in struct {
+					Hash string `json:"hash"`
+				}
+				if err := json.Unmarshal(args, &in); err != nil {
+					return "", err
+				}
+				if uc.Index == nil {
+					return "", fmt.Errorf("the source index is not configured")
+				}
+				if scoped {
+					in.Hash = scope
+				}
+				hash := strings.TrimSpace(in.Hash)
+				if !entities.IsSHA256Hex(hash) {
+					return "", fmt.Errorf("invalid source hash %q", hash)
+				}
+				src, err := uc.Index.GetSourceByHash(ctx, hash)
+				if err != nil {
+					return "", err
+				}
+				res := map[string]any{
+					"hash":    src.Hash,
+					"title":   sourceLabel(src),
+					"record":  false,
+					"changed": !src.URLChanged.IsZero(),
+				}
+				if !src.URLChanged.IsZero() {
+					res["changed_at"] = src.URLChanged.UTC().Format(time.RFC3339)
+				}
+				if src.Kind != entities.SourceKindURL {
+					res["reason"] = "only a URL page can change; this source is immutable after intake"
+				} else if uc.Store == nil {
+					res["reason"] = "the source store is not configured"
+				} else if rc, oErr := uc.Store.OpenRendered(hash, entities.SidecarChanges); oErr == nil {
+					text, truncated := readChangeRecord(rc)
+					res["record"] = true
+					res["truncated"] = truncated
+					res["content"] = text
+				} else {
+					res["reason"] = "no change record is stored for this source"
 				}
 				out, mErr := json.Marshal(res)
 				if mErr != nil {
@@ -678,6 +780,49 @@ func sourceLabel(src entities.Source) string {
 		return src.Hash[:12]
 	}
 	return src.Hash
+}
+
+// recentSourceMark says which of the window's two halves a source is in. An arrival inside the
+// window is NEW even when the page also changed, so the sets are disjoint and their counts add.
+func recentSourceMark(src entities.Source, activity entities.SourceActivity, since time.Time) string {
+	if activity == entities.SourceActivityAdded {
+		return "new"
+	}
+	if activity == entities.SourceActivityUpdated {
+		return "updated"
+	}
+	if since.IsZero() || !src.ImportedAt.Before(since) {
+		return "new"
+	}
+	return "updated"
+}
+
+// sourceActivityLabel is the value the tool and its answer use for the mode. The zero value reads
+// as "added", which is what it means.
+func sourceActivityLabel(activity entities.SourceActivity) string {
+	if activity == entities.SourceActivityAdded {
+		return "added"
+	}
+	return string(activity)
+}
+
+// readChangeRecord reads at most changeRecordBytes of a change record on a UTF-8 rune boundary and
+// says whether it was cut. A record cut mid-rune would carry a broken character into the answer.
+func readChangeRecord(rc io.ReadCloser) (text string, truncated bool) {
+	defer func() { _ = rc.Close() }() //nolint:errcheck // reading is done; a close error changes nothing
+	body, err := io.ReadAll(io.LimitReader(rc, changeRecordBytes*4))
+	if err != nil {
+		return "", false
+	}
+	if len(body) <= changeRecordBytes {
+		return string(body), false
+	}
+	cut := body[:changeRecordBytes]
+	for len(cut) > 0 && !utf8.Valid(cut) {
+		cut = cut[:len(cut)-1]
+	}
+	return string(cut) + "\n\n… (the change record was cut at " +
+		strconv.Itoa(changeRecordBytes) + " bytes)", true
 }
 
 // readSummary reads an overview sidecar and closes it. The cap is a safety net against a corrupted

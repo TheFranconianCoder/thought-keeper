@@ -107,11 +107,17 @@ func TestQueryPromptHasTheRecencyBranch(t *testing.T) {
 	for _, want := range []string{
 		"list_sources",
 		"read_source_summary",
+		"read_source_change",
 		"ENTERED THE VAULT",
 		"never \"published\"",
 		"next_offset",
 		"[[source:<hash>|<source title>]]",
 		"claim finder query",
+		// The three activities and the new-wins rule, so the three surfaces answer the same thing.
+		"\"added\" (the default)",
+		"\"updated\"",
+		"\"any\"",
+		"disjoint",
 	} {
 		if !strings.Contains(agents.QuerySystem, want) {
 			t.Errorf("QuerySystem lacks %q", want)
@@ -128,7 +134,7 @@ func TestQueryPromptHasTheRecencyBranch(t *testing.T) {
 // widen the scope.
 func TestQuerySourcePromptNamesOneSource(t *testing.T) {
 	prompt := agents.QuerySourceSystem("A book", "7f3a1c0000000000000000000000000000000000000000000000000000000000")
-	for _, want := range []string{"ONE source", "A book", "7f3a1c", "do not widen the scope", "language of the QUESTION"} {
+	for _, want := range []string{"ONE source", "A book", "7f3a1c", "do not widen the scope", "language of the QUESTION", "read_source_change"} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("QuerySourceSystem lacks %q", want)
 		}

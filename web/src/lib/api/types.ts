@@ -300,9 +300,14 @@ export interface SourceListFilter {
   readLaterOnly?: boolean;
   /** One interest's share of the queue (a named filter, like a tag). */
   interest?: string;
-  /** The arrival window, as an absolute instant (RFC3339): what entered the vault at or after it.
-   *  The Start page asks for its own week; the server holds no opinion about the length. */
+  /** Which timestamp the window bounds: "added" (arrival, the default), "updated" (the last
+   *  material body change of a URL page) or "any". */
+  activity?: string;
+  /** The window's lower bound, as an absolute instant (RFC3339), inclusive. The Start page asks for
+   *  its own week; the server holds no opinion about the length. */
   since?: string;
+  /** The window's upper bound (RFC3339), exclusive. */
+  until?: string;
   /** Sources that arrived strictly after the instant. Start's statistic's "new" half. */
   arrivedSince?: string;
   /** Sources that already existed whose snapshot content changed after the instant. Start's
@@ -789,6 +794,8 @@ export interface CommandCriteria {
   atom?: string;
   /** The time window: arrival for sources, creation for claims, last edit for wiki pages. */
   window?: CommandWindow;
+  /** Which source timestamp the window bounds: "" (arrival), "updated" or "any". */
+  activity?: string;
   state?: string;
   order?: string;
   bookmarks_only?: boolean;

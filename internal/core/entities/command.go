@@ -103,6 +103,9 @@ type CommandCriteria struct {
 	// Window narrows the lens by the vault's own timestamps: sources by arrival, claims by creation,
 	// wiki pages by their last edit. It is never publication, which the vault does not store.
 	Window CommandWindow
+	// Activity says WHICH source timestamp the window bounds: arrival (the zero value), the last
+	// material body change, or either. It is a source dimension: a claim or wiki reading drops it.
+	Activity SourceActivity
 	// State narrows sources by their derivation's state.
 	State CommandState
 	// Order is the order of the materialized set.
@@ -118,7 +121,8 @@ func (c CommandCriteria) IsEmpty() bool {
 	return c.Text == "" && c.Tag == "" && c.Kind == "" && c.Topic == "" && c.FromTopic == "" &&
 		len(c.Tags) == 0 && len(c.Topics) == 0 &&
 		c.Source == "" && c.Atom == "" &&
-		c.Window.Empty() && c.State == CommandStateAny && !c.BookmarksOnly && !c.AttachedOnly
+		c.Window.Empty() && c.Activity == SourceActivityAdded && c.State == CommandStateAny &&
+		!c.BookmarksOnly && !c.AttachedOnly
 }
 
 // NarrowsSources reports whether this reading says anything about a SOURCE list. A command whose
@@ -128,7 +132,8 @@ func (c CommandCriteria) IsEmpty() bool {
 func (c CommandCriteria) NarrowsSources() bool {
 	return c.Text != "" || c.Tag != "" || c.Kind != "" || c.FromTopic != "" ||
 		len(c.Tags) > 0 || len(c.Topics) > 0 || c.Source != "" || c.Atom != "" ||
-		!c.Window.Empty() || c.State != CommandStateAny || c.BookmarksOnly || c.AttachedOnly
+		!c.Window.Empty() || c.Activity != SourceActivityAdded || c.State != CommandStateAny ||
+		c.BookmarksOnly || c.AttachedOnly
 }
 
 // NarrowsClaims reports whether this reading says anything about a CLAIM list.

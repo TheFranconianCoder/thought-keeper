@@ -12,7 +12,7 @@ The agent picks the substrate that fits the question:
 | Claim topics | the shelf: the names the claims may be filed under, most used first, with the names the question resolves onto in front (a head of 80, not a dump — one tool answer is cut at 6 kB, 8 kB in Ask) | `list_topics` |
 | Lexical search | FTS5 over claims; the Sources layer matches the list fields (title, original name, URL, tags), answerable in any vault language; a **partial id** finds the claim (a ULID prefix) or the source (a hash prefix). Ask reads it as a **page** (eight hits with claim and body, `next_offset` while more exist) | `search`, `GET /search` |
 | Claim proximity | the same cluster, and separately the same topic | `GET /atoms/{id}/related` |
-| Source recency | the newest sources by vault arrival, paged, with a short overview excerpt | `list_sources`, `read_source_summary` |
+| Source recency | the newest sources in one window over one timestamp (arrival, the last material body change, or either), paged, with a short overview excerpt and a `new`/`updated` mark | `list_sources`, `read_source_summary`, `read_source_change` |
 | Tree index (PageIndex) | per-source hierarchical tree | `read_source_node` (distill), `GET /sources/{hash}/tree` |
 | Interest match | a standing rule's terms read against a source's topics, claim texts, title and labels | the read-later queue (`?readlater=1`) |
 
@@ -22,8 +22,9 @@ and references into the readable text, never a second copy of the text.
 
 **Ask can narrow every substrate to ONE source.** Asking from a source page scopes the run to that
 source's hash: the lexical ladder runs with a provenance restriction, the source recency list and
-the topic catalogue are not offered, and a claim read from another source is refused. The source is
-then the only evidence the answer may use.
+the topic catalogue are not offered, and a claim read from another source is refused. Its overview
+and its change record are pinned to that source. The source is then the only evidence the answer may
+use.
 
 ## 2. Search is multilingual and morphology-aware
 
@@ -90,10 +91,22 @@ never consulted).
   `1. [source title](#/sources/<hash>)`). The round parentheses are prose punctuation, not part of
   the link; the claim's wording lives in the bibliography, never in the middle of the answer
   sentence.
-- A recency question is answered from **vault arrival** (`imported_at`). A source also carries the
-  date it declares for itself (`published_at`: a feed item, the page's metadata, a `<time>` element,
-  a date under the title, a wiki page's edit) and the list shows it, but the window never reorders or
-  filters by it: the answer says "added to the vault".
+- A recency question bounds **one timestamp**, chosen by `activity`: vault arrival (`imported_at`,
+  `added` and the default), the last material body change of a URL page (`url_changed_at`,
+  `updated`), or either (`any`; "new or updated"). Ask's `since` is a **rolling** window (`7d` is the
+  last seven days), because Ask has no reader timezone; the assistant resolves calendar terms in the
+  reader's timezone and hands the Sources list absolute instants.
+- **New wins.** A source that arrived inside the window is new even when its page also changed, and
+  the `updated` set excludes arrivals inside the window. The two sets are disjoint, so
+  `new_count + updated_count == total`.
+- **Only a material replacement is a change.** `url_changed_at` moves only when the stored readable
+  body was replaced above the capture thresholds; a fetch that answered the same page, a title
+  correction, a wiki page edit and a provisional feed copy completed by its page are not changes.
+  Only a URL page can be updated, and only the last change is stored. `read_source_change` reads
+  `<hash>.changes.md` to say what changed; a missing record answers `record: false`.
+- A source also carries the date it declares for itself (`published_at`: a feed item, the page's
+  metadata, a `<time>` element, a date under the title, a wiki page's edit) and the list shows it,
+  but **the window never reorders or filters by it**.
 - The reference behaves like a footnote in the UI: clicking `(1)` scrolls to bibliography entry 1
   and flashes it. Only the claim text or source title in the bibliography opens its page. A small
   `↩` on the entry returns to the reference.

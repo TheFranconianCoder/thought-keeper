@@ -36,7 +36,7 @@ export function criteriaChips(c: CommandCriteria, lens = 'sources'): Chip[] {
   if (c.topic) chips.push({ key: 'topic', text: t('assistant.criteria.topic', { topic: c.topic }) });
   if (c.kind) chips.push({ key: 'kind', text: t('assistant.criteria.kind', { kind: c.kind }) });
   if (c.window?.spec) {
-    chips.push({ key: 'window', text: windowChip(c.window.spec, lens) });
+    chips.push({ key: 'window', text: windowChip(c.window.spec, lens, c.activity) });
   }
   if (c.text) chips.push({ key: 'text', text: t('assistant.criteria.text', { text: c.text }) });
   if (c.state) chips.push({ key: 'state', text: t(`assistant.state.${c.state}`) });
@@ -48,14 +48,21 @@ export function criteriaChips(c: CommandCriteria, lens = 'sources'): Chip[] {
   return chips;
 }
 
-/** windowChip names the verb a lens uses for its clock. */
-export function windowChip(spec: string, lens = 'sources'): string {
-  const key =
-    lens === 'claims'
-      ? 'assistant.criteria.window.claims'
-      : lens === 'wiki'
-        ? 'assistant.criteria.window.wiki'
-        : 'assistant.criteria.window.sources';
+/** windowChip names the verb a lens uses for its clock. A source window also names WHICH timestamp
+ *  it bounds: added (arrival), updated (the last material change) or both. */
+export function windowChip(spec: string, lens = 'sources', activity?: string): string {
+  let key: string;
+  if (lens === 'claims') {
+    key = 'assistant.criteria.window.claims';
+  } else if (lens === 'wiki') {
+    key = 'assistant.criteria.window.wiki';
+  } else if (activity === 'updated') {
+    key = 'assistant.criteria.window.sources.updated';
+  } else if (activity === 'any') {
+    key = 'assistant.criteria.window.sources.any';
+  } else {
+    key = 'assistant.criteria.window.sources';
+  }
   return t(key, { window: windowLabel(spec) });
 }
 

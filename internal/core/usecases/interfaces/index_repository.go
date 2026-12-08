@@ -10,11 +10,15 @@ import (
 )
 
 // RecentSources is one PAGE of a recency window as the query agent reads it. Sources is the page;
-// Total is how many content sources the window holds; Bookmarks and Containers count the rows the
-// window excludes because they are navigation rather than knowledge.
+// Total is how many content sources the window holds; Added and Updated are its two disjoint
+// halves (a source that arrived inside the window is new even when its page also changed), so they
+// add up to Total; Bookmarks and Containers count the rows the window excludes because they are
+// navigation rather than knowledge.
 type RecentSources struct {
 	Sources    []entities.Source
 	Total      int
+	Added      int
+	Updated    int
 	Bookmarks  int
 	Containers int
 }
@@ -39,11 +43,13 @@ type IndexRepository interface {
 	// CountAttachedSources is how many sources carry a human-attached snapshot: the "Attached"
 	// chip exists when this is non-zero.
 	CountAttachedSources(ctx context.Context) (int, error)
-	// ListRecentSources is the recency window the query agent reads: the newest CONTENT sources
-	// that entered the vault at or after `since` (zero means the whole vault), newest first.
-	// Bookmarks and sitemap/feed containers are counted, never listed: they have no derivation to
-	// summarise. `limit`/`offset` page the window, `Total` is how many content sources it holds.
-	ListRecentSources(ctx context.Context, since time.Time, limit, offset int) (RecentSources, error)
+	// ListRecentSources is the recency window the query agent reads: the newest CONTENT sources in
+	// a window that bounds ONE timestamp, chosen by `activity` (arrival by default, the last
+	// material body change for `updated`, either for `any`). `since` is inclusive, `until`
+	// exclusive, and a zero bound means "none". Bookmarks and sitemap/feed containers are counted,
+	// never listed: they have no derivation to summarise. `limit`/`offset` page the window,
+	// `Total` is how many content sources it holds, and `Added`/`Updated` are its two halves.
+	ListRecentSources(ctx context.Context, activity entities.SourceActivity, since, until time.Time, limit, offset int) (RecentSources, error)
 	// ListSourceChildren returns the sources one source owns: a sitemap's pages (parent hash) and a
 	// wiki page's linked URLs (page id). The two sets are disjoint, one owner is set per child.
 	ListSourceChildren(ctx context.Context, parentHash, wikiPage string) ([]entities.Source, error)

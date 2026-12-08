@@ -10,6 +10,22 @@ import (
 	"github.com/oklog/ulid/v2"
 )
 
+// SourceActivity names WHICH timestamp a source window bounds. It is the dimension that lets one
+// sentence ("what came in or changed last week") mean one thing on every surface.
+type SourceActivity string
+
+const (
+	// SourceActivityAdded bounds the ARRIVAL (imported_at). It is the ZERO VALUE on purpose: every
+	// caller and every stored command record that predates the dimension reads as arrival.
+	SourceActivityAdded SourceActivity = ""
+	// SourceActivityUpdated bounds the last MATERIAL body change of a URL page (url_changed_at).
+	// Only a URL page can change; an arrival inside the window is excluded, because a source that
+	// arrived is new even when its page also changed.
+	SourceActivityUpdated SourceActivity = "updated"
+	// SourceActivityAny bounds either: arrival or the last material change.
+	SourceActivityAny SourceActivity = "any"
+)
+
 // SourceKind is the kind of a raw source.
 type SourceKind string
 
@@ -112,12 +128,15 @@ type SourceFilter struct {
 	// listing's articles carry a parent hash, the source the human added does not. A crawl is one
 	// addition, not fifty.
 	RootsOnly bool
-	// Since and Until bound the ARRIVAL window (imported_at), inclusive and exclusive. They are
-	// absolute instants resolved from a command's window spec at run time; the zero time means "no
-	// bound". The filter is applied in SQL, so a window over an old part of the vault is not lost to
-	// the list's scan limit.
-	Since time.Time
-	Until time.Time
+	// Activity says WHICH timestamp Since and Until bound. The zero value bounds the ARRIVAL
+	// (imported_at); ActivityUpdated bounds the last MATERIAL body change of a URL page
+	// (url_changed_at); ActivityAny bounds either, with the same new-wins exclusion on the change
+	// half. Since is inclusive, Until exclusive; the zero time means "no bound". The filter is
+	// applied in SQL, so a window over an old part of the vault is not lost to the list's scan
+	// limit.
+	Activity SourceActivity
+	Since    time.Time
+	Until    time.Time
 	// ArrivedSince keeps sources that arrived STRICTLY after the instant. It is the Start
 	// statistic's "new" half: the watermark itself is the last visit, not an arrival.
 	ArrivedSince time.Time

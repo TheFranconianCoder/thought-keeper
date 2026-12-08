@@ -69,6 +69,8 @@ export const assistantDe: Record<string, string> = {
   'assistant.criteria.topic': 'Thema {topic}',
   'assistant.criteria.kind': 'Art {kind}',
   'assistant.criteria.window.sources': 'zugefügt {window}',
+  'assistant.criteria.window.sources.updated': 'aktualisiert {window}',
+  'assistant.criteria.window.sources.any': 'zugefügt oder aktualisiert {window}',
   'assistant.criteria.window.claims': 'erstellt {window}',
   'assistant.criteria.window.wiki': 'bearbeitet {window}',
   'assistant.criteria.window': 'innerhalb {window}',

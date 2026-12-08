@@ -513,6 +513,7 @@ func (r *SourceRepository) CountSources(ctx context.Context, filter entities.Sou
 		Roots:        boolParam(filter.RootsOnly),
 		Since:        millisOrZero(filter.Since),
 		Until:        millisOrZero(filter.Until),
+		Activity:     string(filter.Activity),
 		ArrivedSince: millisOrZero(filter.ArrivedSince),
 		ChangedSince: millisOrZero(filter.ChangedSince),
 	})
@@ -707,6 +708,7 @@ func (r *SourceRepository) ListSources(ctx context.Context, filter entities.Sour
 			Roots:        boolParam(filter.RootsOnly),
 			Since:        millisOrZero(filter.Since),
 			Until:        millisOrZero(filter.Until),
+			Activity:     string(filter.Activity),
 			ArrivedSince: millisOrZero(filter.ArrivedSince),
 			ChangedSince: millisOrZero(filter.ChangedSince),
 			Limit:        int64(limit),
@@ -728,6 +730,7 @@ func (r *SourceRepository) ListSources(ctx context.Context, filter entities.Sour
 			Roots:        boolParam(filter.RootsOnly),
 			Since:        millisOrZero(filter.Since),
 			Until:        millisOrZero(filter.Until),
+			Activity:     string(filter.Activity),
 			ArrivedSince: millisOrZero(filter.ArrivedSince),
 			ChangedSince: millisOrZero(filter.ChangedSince),
 			Limit:        int64(limit),
@@ -805,10 +808,12 @@ func (r *SourceRepository) ListSources(ctx context.Context, filter entities.Sour
 	return out, nil
 }
 
-// ListRecentSources returns the newest CONTENT sources in a recency window. Bookmarks and
-// sitemap/feed containers are counted, never listed: they are navigation, not knowledge, and have
-// no derivation to summarise. The window is inclusive; a zero `since` means the whole vault.
-func (r *SourceRepository) ListRecentSources(ctx context.Context, since time.Time, limit, offset int) (interfaces.RecentSources, error) {
+// ListRecentSources returns the newest CONTENT sources in a recency window. The window bounds ONE
+// timestamp, chosen by activity (arrival by default, the last material body change, or either).
+// Bookmarks and sitemap/feed containers are counted, never listed: they are navigation, not
+// knowledge, and have no derivation to summarise. `since` is inclusive, `until` exclusive; a zero
+// bound means "none".
+func (r *SourceRepository) ListRecentSources(ctx context.Context, activity entities.SourceActivity, since, until time.Time, limit, offset int) (interfaces.RecentSources, error) {
 	var out interfaces.RecentSources
 	if limit <= 0 {
 		limit = 8
@@ -816,15 +821,14 @@ func (r *SourceRepository) ListRecentSources(ctx context.Context, since time.Tim
 	if offset < 0 {
 		offset = 0
 	}
-	sinceMS := int64(0)
-	if !since.IsZero() {
-		sinceMS = since.UnixMilli()
+	params := dal.ListRecentContentSourcesParams{
+		Since:    millisOrZero(since),
+		Until:    millisOrZero(until),
+		Activity: string(activity),
+		Offset:   int64(offset),
+		Limit:    int64(limit),
 	}
-	rows, err := r.q.ListRecentContentSources(ctx, dal.ListRecentContentSourcesParams{
-		Since:  sinceMS,
-		Offset: int64(offset),
-		Limit:  int64(limit),
-	})
+	rows, err := r.q.ListRecentContentSources(ctx, params)
 	if err != nil {
 		return out, fmt.Errorf("list recent sources: %w", err)
 	}
@@ -835,12 +839,22 @@ func (r *SourceRepository) ListRecentSources(ctx context.Context, since time.Tim
 		out.Sources = append(out.Sources, src)
 		ids = append(ids, src.ID)
 	}
-	total, err := r.q.CountRecentContentSources(ctx, sinceMS)
+	counts, err := r.q.CountRecentContentSources(ctx, dal.CountRecentContentSourcesParams{
+		Since:    params.Since,
+		Until:    params.Until,
+		Activity: params.Activity,
+	})
 	if err != nil {
 		return out, fmt.Errorf("count recent sources: %w", err)
 	}
-	out.Total = int(total)
-	excluded, err := r.q.CountRecentExcludedSources(ctx, sinceMS)
+	out.Total = int(counts.Total)
+	out.Added = int(counts.Added)
+	out.Updated = int(counts.Updated)
+	excluded, err := r.q.CountRecentExcludedSources(ctx, dal.CountRecentExcludedSourcesParams{
+		Since:    params.Since,
+		Until:    params.Until,
+		Activity: params.Activity,
+	})
 	if err != nil {
 		return out, fmt.Errorf("count excluded recent sources: %w", err)
 	}

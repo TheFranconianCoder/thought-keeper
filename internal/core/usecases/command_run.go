@@ -178,6 +178,12 @@ func (uc Commands) interpret(ctx context.Context, text string, refs CommandRefs)
 	// model would say. Skipping the classification call here is what takes a subject request from
 	// two round trips to one.
 	if quick, err := ParseCommand(text, refs); err == nil && quick.Route != "" {
+		// An enumerated filter still needs the lens reconciliation: "new or updated" without a
+		// window names an activity that narrows nothing, and must not reach the address as if it
+		// did. A research or ask route keeps its reading untouched.
+		if quick.Route == "filter" {
+			reconcileCriteria(&quick)
+		}
 		return quick, "rules", nil
 	}
 	if uc.Gateway != nil {
@@ -208,6 +214,13 @@ func (uc Commands) interpret(ctx context.Context, text string, refs CommandRefs)
 // The reading is therefore TRANSLATED (and the translation is recorded), never discarded.
 func reconcileCriteria(parsed *ParsedCommand) {
 	c := &parsed.Criteria
+	// An activity without a window narrows nothing; read it as no activity instead of letting it
+	// look like a filter that matched the whole vault.
+	if c.Activity == entities.SourceActivityAny && c.Window.Empty() {
+		c.Activity = entities.SourceActivityAdded
+		parsed.Notes = append(parsed.Notes,
+			"\"any\" was named without a time window, so it narrows nothing; the whole list stays")
+	}
 	switch parsed.Lens {
 	case entities.CommandSources, entities.CommandAttention:
 		if c.Topic != "" && c.FromTopic == "" {
@@ -223,18 +236,35 @@ func reconcileCriteria(parsed *ParsedCommand) {
 			parsed.Notes = append(parsed.Notes, fmt.Sprintf(
 				"\"from_topic\" was read as the claim topic %q", c.Topic))
 		}
-		// Source-only dimensions on a claims request are not a claim filter.
+		// Source-only dimensions on a claims request are not a claim filter: a claim's window is
+		// its creation, so a source activity is dropped (and named).
+		if c.Activity != entities.SourceActivityAdded {
+			parsed.Notes = append(parsed.Notes,
+				"a claim list has no source activity; the window bounds when the claim was written")
+			c.Activity = entities.SourceActivityAdded
+		}
 		c.Tag, c.Kind, c.BookmarksOnly, c.AttachedOnly, c.State = "", "", false, false, entities.CommandStateAny
 	case entities.CommandWiki:
 		// A page has a title, tags, prose and an edit time. Everything else is a source or claim
 		// dimension, and leaving it in the reading would be the silent-drop bug again — so it is
 		// removed and NAMED. The window stays: a page is filtered by its last edit.
+		if c.Activity != entities.SourceActivityAdded {
+			parsed.Notes = append(parsed.Notes,
+				"a wiki page has no source activity; the window bounds its last edit")
+			c.Activity = entities.SourceActivityAdded
+		}
 		if c.Kind != "" || c.State != entities.CommandStateAny || c.BookmarksOnly || c.AttachedOnly ||
 			c.Source != "" || c.Atom != "" || c.FromTopic != "" || c.Topic != "" {
 			parsed.Notes = append(parsed.Notes,
 				"a wiki page has a title, tags, prose and an edit time; the other criteria do not apply to it")
 			c.Kind, c.State, c.BookmarksOnly, c.AttachedOnly = "", entities.CommandStateAny, false, false
 			c.Source, c.Atom, c.FromTopic, c.Topic = "", "", "", ""
+		}
+	case entities.CommandStatus:
+		if c.Activity != entities.SourceActivityAdded {
+			parsed.Notes = append(parsed.Notes,
+				"the vault report is a destination, not a filtered list; the source activity does not apply")
+			c.Activity = entities.SourceActivityAdded
 		}
 	}
 }
@@ -248,6 +278,7 @@ type commandAnswer struct {
 	Topic     string `json:"topic"`
 	Kind      string `json:"kind"`
 	Window    string `json:"window"`
+	Activity  string `json:"activity"`
 	Since     string `json:"since"` // legacy: a duration, read as a rolling window
 	State     string `json:"state"`
 	Order     string `json:"order"`
@@ -306,6 +337,11 @@ func (uc Commands) interpretWithModel(ctx context.Context, text string, refs Com
 		if d, ok := parseWindowDuration(answer.Since); ok && d > 0 {
 			parsed.Criteria.Window.Spec = fmt.Sprintf("last-%dh", int(d.Hours()))
 		}
+	}
+	// An unknown activity is not a reason to refuse a good reading: it falls back to arrival, which
+	// is what every stored record predating the dimension means.
+	if activity, aErr := ParseSourceActivity(answer.Activity); aErr == nil {
+		parsed.Criteria.Activity = activity
 	}
 	switch parsed.Criteria.Kind {
 	case "md", "pdf", "txt", "epub", "url":
@@ -503,6 +539,7 @@ func (uc Commands) resolveSources(ctx context.Context, cmd *entities.Command) er
 		AttachedOnly:  crit.AttachedOnly,
 		BookmarksOnly: crit.BookmarksOnly,
 		FailedOnly:    cmd.Lens == entities.CommandAttention,
+		Activity:      crit.Activity,
 		Since:         crit.Window.From,
 		Until:         crit.Window.To,
 	}
@@ -536,7 +573,7 @@ func (uc Commands) resolveSources(ctx context.Context, cmd *entities.Command) er
 		}
 		kept = append(kept, s)
 	}
-	orderSources(kept, crit.Order)
+	orderSources(kept, crit.Order, crit.Activity)
 
 	cmd.Total = len(kept)
 	cmd.Vault = vault
@@ -613,7 +650,7 @@ func (uc Commands) sourcesMentioningText(ctx context.Context, text string, crit 
 		if kept[i].mentions != kept[j].mentions {
 			return kept[i].mentions > kept[j].mentions
 		}
-		return kept[i].src.ImportedAt.After(kept[j].src.ImportedAt)
+		return sourceActivityAt(kept[i].src, crit.Activity).After(sourceActivityAt(kept[j].src, crit.Activity))
 	})
 	out := make([]entities.Source, 0, len(kept))
 	for _, item := range kept {
@@ -658,9 +695,9 @@ func (uc Commands) resolveSourcesFromCounts(ctx context.Context, cmd *entities.C
 			return kept[i].claims > kept[j].claims
 		}
 		if crit.Order == entities.CommandOrderOldest {
-			return kept[i].src.ImportedAt.Before(kept[j].src.ImportedAt)
+			return sourceActivityAt(kept[i].src, crit.Activity).Before(sourceActivityAt(kept[j].src, crit.Activity))
 		}
-		return kept[i].src.ImportedAt.After(kept[j].src.ImportedAt)
+		return sourceActivityAt(kept[i].src, crit.Activity).After(sourceActivityAt(kept[j].src, crit.Activity))
 	})
 
 	cmd.Total = len(kept)
@@ -786,10 +823,50 @@ func sourceMatchesCriteria(src entities.Source, crit entities.CommandCriteria) b
 	if crit.BookmarksOnly && !src.Bookmark {
 		return false
 	}
-	if !WindowContains(src.ImportedAt, crit.Window.From, crit.Window.To) {
+	if !sourceInActivityWindow(src, crit) {
 		return false
 	}
 	return sourceStateMatches(src, crit.State)
+}
+
+// sourceInActivityWindow applies the window to the timestamp the activity names. A source that
+// arrived inside the window is new even when its page also changed, so the change half of
+// "updated"/"any" excludes an arrival at or after the lower bound. With no lower bound there is no
+// arrival inside the window to exclude.
+func sourceInActivityWindow(src entities.Source, crit entities.CommandCriteria) bool {
+	changedInWindow := func() bool {
+		if src.URLChanged.IsZero() {
+			return false
+		}
+		if !crit.Window.From.IsZero() && !src.ImportedAt.Before(crit.Window.From) {
+			return false
+		}
+		return WindowContains(src.URLChanged, crit.Window.From, crit.Window.To)
+	}
+	switch crit.Activity {
+	case entities.SourceActivityUpdated:
+		return changedInWindow()
+	case entities.SourceActivityAny:
+		return WindowContains(src.ImportedAt, crit.Window.From, crit.Window.To) || changedInWindow()
+	default:
+		return WindowContains(src.ImportedAt, crit.Window.From, crit.Window.To)
+	}
+}
+
+// sourceActivityAt is the instant a source sort uses for the activity: arrival, the last change,
+// or the later of the two.
+func sourceActivityAt(src entities.Source, activity entities.SourceActivity) time.Time {
+	switch activity {
+	case entities.SourceActivityUpdated:
+		return src.URLChanged
+	case entities.SourceActivityAny:
+		if src.URLChanged.After(src.ImportedAt) {
+			return src.URLChanged
+		}
+		return src.ImportedAt
+	default:
+		return src.ImportedAt
+	}
 }
 
 // resolveWiki answers "my own pages about X". Wiki pages are few and local, so the match is done
@@ -1094,12 +1171,29 @@ func sourceStateMatches(s entities.Source, want entities.CommandState) bool {
 	return true
 }
 
-func orderSources(srcs []entities.Source, order entities.CommandOrder) {
+func orderSources(srcs []entities.Source, order entities.CommandOrder, activity entities.SourceActivity) {
 	switch order {
 	case entities.CommandOrderOldest:
-		slices.Reverse(srcs)
+		// With the arrival activity the SQL already returned the list newest first; reversing keeps
+		// that order instead of re-deriving it. A change or "any" window sorts by its own instant.
+		if activity == entities.SourceActivityAdded {
+			slices.Reverse(srcs)
+			return
+		}
+		sort.SliceStable(srcs, func(i, j int) bool {
+			return sourceActivityAt(srcs[i], activity).Before(sourceActivityAt(srcs[j], activity))
+		})
 	case entities.CommandOrderTitle:
-		sort.Slice(srcs, func(i, j int) bool { return srcs[i].Title < srcs[j].Title })
+		sort.SliceStable(srcs, func(i, j int) bool { return srcs[i].Title < srcs[j].Title })
+	default:
+		// The SQL already returns the arrival order; a change or "any" window is re-sorted by its
+		// own instant so the list and the banner order agree.
+		if activity == entities.SourceActivityAdded {
+			return
+		}
+		sort.SliceStable(srcs, func(i, j int) bool {
+			return sourceActivityAt(srcs[i], activity).After(sourceActivityAt(srcs[j], activity))
+		})
 	}
 }
 
@@ -1151,6 +1245,26 @@ func CommandURL(c entities.Command) string {
 			params.Set("attached", "1")
 		}
 	}
+	// The Sources list must show exactly the set the assistant resolved. A source window travels as
+	// absolute instants (never the reader's words), and its mode travels with it. A windowless
+	// "updated" is the established named filter, so it uses `changed=1` rather than a mode with no
+	// bound. The claims, wiki and attention addresses keep their shape; their sets travel by
+	// `command=`.
+	if c.Lens == entities.CommandSources {
+		if c.Criteria.Activity != entities.SourceActivityAdded {
+			if c.Criteria.Activity == entities.SourceActivityUpdated && c.Criteria.Window.Empty() {
+				params.Set("changed", "1")
+			} else {
+				params.Set("activity", string(c.Criteria.Activity))
+			}
+		}
+		if !c.Criteria.Window.From.IsZero() {
+			params.Set("since", c.Criteria.Window.From.UTC().Format(time.RFC3339))
+		}
+		if !c.Criteria.Window.To.IsZero() {
+			params.Set("until", c.Criteria.Window.To.UTC().Format(time.RFC3339))
+		}
+	}
 	// The id is always part of the address: it is what makes the result recognisable as the
 	// assistant's, and what the lens reads to find the materialized set. The named criteria travel
 	// beside it, so the list still means something after the record has been pruned.
@@ -1198,8 +1312,9 @@ func PartialFromCommand(c entities.Command) partialentities.PartialCommand {
 				Spec: c.Criteria.Window.Spec, From: c.Criteria.Window.From,
 				To: c.Criteria.Window.To, Timezone: c.Criteria.Window.Timezone,
 			},
-			State: string(c.Criteria.State),
-			Order: string(c.Criteria.Order), BookmarksOnly: c.Criteria.BookmarksOnly,
+			Activity: string(c.Criteria.Activity),
+			State:    string(c.Criteria.State),
+			Order:    string(c.Criteria.Order), BookmarksOnly: c.Criteria.BookmarksOnly,
 			AttachedOnly: c.Criteria.AttachedOnly,
 		},
 	}

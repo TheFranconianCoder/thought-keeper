@@ -109,6 +109,13 @@ Notes that matter:
   **activity** — `COALESCE(url_changed_at, imported_at)` — so a materially rewritten page takes its change time
   and rises like an arrival does, while a check that answered the same page moves nothing, and a
   retitled row keeps its place. The `changed=1` filter selects exactly the non-NULL rows.
+- **A source window bounds exactly ONE timestamp.** `activity` chooses it: `added` (arrival,
+  `imported_at`, the zero value), `updated` (the last material body change, `url_changed_at`) or
+  `any` (either). `since` is inclusive, `until` exclusive, and a zero bound is open. **New wins:** a
+  source that arrived inside the window is new even when its page also changed, so the `updated`
+  half excludes arrivals inside the window and the two sets are disjoint. Only a URL page can be
+  updated, and only the LAST change is stored — an earlier change inside the window is invisible
+  once a later one is recorded. `published_at` is shown, never ordered or filtered on.
 - **`sources.favorite_at` / `read_later_*`** mirror the reader's marks from the source record. The
   record is the truth; `reindex` restores the columns from it. The queue is "open" exactly when
   `read_later_at IS NOT NULL AND read_later_done_at IS NULL`, and it is ordered by `read_later_at`

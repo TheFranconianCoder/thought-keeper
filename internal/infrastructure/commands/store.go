@@ -58,6 +58,7 @@ type criteriaFrontmatter struct {
 	WindowTo      string   `yaml:"window_to,omitempty"`
 	WindowZone    string   `yaml:"window_timezone,omitempty"`
 	Since         string   `yaml:"since,omitempty"` // legacy: a duration, read as a rolling window
+	Activity      string   `yaml:"activity,omitempty"`
 	State         string   `yaml:"state,omitempty"`
 	Order         string   `yaml:"order,omitempty"`
 	BookmarksOnly bool     `yaml:"bookmarks_only,omitempty"`
@@ -257,7 +258,8 @@ func encode(c entities.Command) ([]byte, error) {
 			Source: c.Criteria.Source, Atom: c.Criteria.Atom,
 			Window: c.Criteria.Window.Spec, WindowFrom: timeString(c.Criteria.Window.From),
 			WindowTo: timeString(c.Criteria.Window.To), WindowZone: c.Criteria.Window.Timezone,
-			State: string(c.Criteria.State), Order: string(c.Criteria.Order),
+			Activity: string(c.Criteria.Activity),
+			State:    string(c.Criteria.State), Order: string(c.Criteria.Order),
 			BookmarksOnly: c.Criteria.BookmarksOnly, AttachedOnly: c.Criteria.AttachedOnly,
 		},
 		Mapped: mapped,
@@ -370,7 +372,8 @@ func decode(b []byte) (entities.Command, error) {
 				To:       parseOptionalTime(fm.Criteria.WindowTo),
 				Timezone: fm.Criteria.WindowZone,
 			},
-			State: entities.CommandState(fm.Criteria.State), Order: entities.CommandOrder(fm.Criteria.Order),
+			Activity: entities.SourceActivity(fm.Criteria.Activity),
+			State:    entities.CommandState(fm.Criteria.State), Order: entities.CommandOrder(fm.Criteria.Order),
 			BookmarksOnly: fm.Criteria.BookmarksOnly, AttachedOnly: fm.Criteria.AttachedOnly,
 		},
 		Mapped: mapped,

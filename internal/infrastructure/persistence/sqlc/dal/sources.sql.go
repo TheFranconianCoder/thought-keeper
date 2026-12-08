@@ -80,8 +80,39 @@ func (q *Queries) CountReadLaterVia(ctx context.Context, interest sql.NullString
 }
 
 const countRecentContentSources = `-- name: CountRecentContentSources :one
-SELECT count(*) FROM sources
-WHERE imported_at >= ?
+SELECT
+    CAST(COALESCE(SUM(CASE WHEN (?1 = 0 OR imported_at >= ?1)
+                         AND (?2 = 0 OR imported_at < ?2)
+                    THEN 1 ELSE 0 END), 0) AS INTEGER) AS added,
+    -- New wins: no source that arrived inside the window is counted as updated. An ` + "`" + `any` + "`" + ` query
+    -- without a lower bound has no "already present" side, so its whole window is arrivals and the
+    -- updated half is zero; that keeps its two halves disjoint and adding up to the total.
+    CAST(COALESCE(SUM(CASE WHEN url_changed_at IS NOT NULL
+                         AND (?1 = 0 OR url_changed_at >= ?1)
+                         AND (?2 = 0 OR url_changed_at < ?2)
+                         AND ((?3 = 'any'
+                               AND ?1 != 0
+                               AND imported_at < ?1)
+                              OR (?3 != 'any'
+                                  AND (?1 = 0 OR imported_at < ?1)))
+                    THEN 1 ELSE 0 END), 0) AS INTEGER) AS updated,
+    CAST(count(*) AS INTEGER) AS total
+FROM sources
+WHERE ((NOT (?3 = 'updated' OR ?3 = 'any')
+         AND (?1 = 0 OR imported_at >= ?1)
+         AND (?2 = 0 OR imported_at < ?2))
+   OR (?3 = 'updated'
+       AND url_changed_at IS NOT NULL
+       AND (?1 = 0
+            OR (url_changed_at >= ?1 AND imported_at < ?1))
+       AND (?2 = 0 OR url_changed_at < ?2))
+   OR (?3 = 'any'
+       AND (((?1 = 0 OR imported_at >= ?1)
+             AND (?2 = 0 OR imported_at < ?2))
+            OR (url_changed_at IS NOT NULL
+                AND (?1 = 0
+                     OR (url_changed_at >= ?1 AND imported_at < ?1))
+                AND (?2 = 0 OR url_changed_at < ?2)))))
   AND bookmark = 0
   AND (CASE WHEN json_valid(meta) THEN
               COALESCE(CAST(json_extract(meta, '$.sitemap') AS TEXT), '')
@@ -94,11 +125,26 @@ WHERE imported_at >= ?
             ELSE '' END) NOT IN ('true', '1')
 `
 
-func (q *Queries) CountRecentContentSources(ctx context.Context, importedAt int64) (int64, error) {
-	row := q.db.QueryRowContext(ctx, countRecentContentSources, importedAt)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
+type CountRecentContentSourcesParams struct {
+	Since    interface{} `json:"since"`
+	Until    interface{} `json:"until"`
+	Activity interface{} `json:"activity"`
+}
+
+type CountRecentContentSourcesRow struct {
+	Added   int64 `json:"added"`
+	Updated int64 `json:"updated"`
+	Total   int64 `json:"total"`
+}
+
+// The window's total and its two disjoint halves. `added` counts arrivals, `updated` counts body
+// changes of sources that did not also arrive inside the window, so the halves add up to the
+// window and a source that arrived and changed is new only.
+func (q *Queries) CountRecentContentSources(ctx context.Context, arg CountRecentContentSourcesParams) (CountRecentContentSourcesRow, error) {
+	row := q.db.QueryRowContext(ctx, countRecentContentSources, arg.Since, arg.Until, arg.Activity)
+	var i CountRecentContentSourcesRow
+	err := row.Scan(&i.Added, &i.Updated, &i.Total)
+	return i, err
 }
 
 const countRecentExcludedSources = `-- name: CountRecentExcludedSources :one
@@ -114,8 +160,28 @@ SELECT
         )
         THEN 1 ELSE 0 END), 0) AS INTEGER) AS containers
 FROM sources
-WHERE imported_at >= ?
+WHERE ((NOT (?1 = 'updated' OR ?1 = 'any')
+         AND (?2 = 0 OR imported_at >= ?2)
+         AND (?3 = 0 OR imported_at < ?3))
+   OR (?1 = 'updated'
+       AND url_changed_at IS NOT NULL
+       AND (?2 = 0
+            OR (url_changed_at >= ?2 AND imported_at < ?2))
+       AND (?3 = 0 OR url_changed_at < ?3))
+   OR (?1 = 'any'
+       AND (((?2 = 0 OR imported_at >= ?2)
+             AND (?3 = 0 OR imported_at < ?3))
+            OR (url_changed_at IS NOT NULL
+                AND (?2 = 0
+                     OR (url_changed_at >= ?2 AND imported_at < ?2))
+                AND (?3 = 0 OR url_changed_at < ?3)))))
 `
+
+type CountRecentExcludedSourcesParams struct {
+	Activity interface{} `json:"activity"`
+	Since    interface{} `json:"since"`
+	Until    interface{} `json:"until"`
+}
 
 type CountRecentExcludedSourcesRow struct {
 	Bookmarks  int64 `json:"bookmarks"`
@@ -124,8 +190,9 @@ type CountRecentExcludedSourcesRow struct {
 
 // What the recency window holds but does not list: collected links and the sitemap/feed/listing containers
 // that are navigation rather than content. A bookmark that is also a container counts as a bookmark.
-func (q *Queries) CountRecentExcludedSources(ctx context.Context, importedAt int64) (CountRecentExcludedSourcesRow, error) {
-	row := q.db.QueryRowContext(ctx, countRecentExcludedSources, importedAt)
+// It uses the SAME window predicate as the list, so the counts and the rows cannot disagree.
+func (q *Queries) CountRecentExcludedSources(ctx context.Context, arg CountRecentExcludedSourcesParams) (CountRecentExcludedSourcesRow, error) {
+	row := q.db.QueryRowContext(ctx, countRecentExcludedSources, arg.Activity, arg.Since, arg.Until)
 	var i CountRecentExcludedSourcesRow
 	err := row.Scan(&i.Bookmarks, &i.Containers)
 	return i, err
@@ -275,13 +342,29 @@ WHERE (?1 = '' OR kind = ?1)
        OR instr(read_later_via, '"' || ?11 || '"') > 0)
   AND (?12 = 0
        OR NOT (json_valid(meta) AND json_extract(meta, '$.parent_hash') IS NOT NULL))
-  AND (?13 = 0 OR imported_at >= ?13)
-  AND (?14 = 0 OR imported_at < ?14)
+  -- The same source window as the list: one timestamp, chosen by ` + "`" + `activity` + "`" + `.
+  AND (
+        (NOT (?13 = 'updated' OR ?13 = 'any')
+         AND (?14 = 0 OR imported_at >= ?14)
+         AND (?15 = 0 OR imported_at < ?15))
+     OR (?13 = 'updated'
+         AND url_changed_at IS NOT NULL
+         AND (?14 = 0
+              OR (url_changed_at >= ?14 AND imported_at < ?14))
+         AND (?15 = 0 OR url_changed_at < ?15))
+     OR (?13 = 'any'
+         AND (((?14 = 0 OR imported_at >= ?14)
+               AND (?15 = 0 OR imported_at < ?15))
+              OR (url_changed_at IS NOT NULL
+                  AND (?14 = 0
+                       OR (url_changed_at >= ?14 AND imported_at < ?14))
+                  AND (?15 = 0 OR url_changed_at < ?15))))
+  )
   -- The Start statistic has two windows against its own watermark: an arrival strictly after it,
   -- and a page whose content changed after it but that did not also just arrive.
-  AND (?15 = 0 OR imported_at > ?15)
-  AND (?16 = 0
-       OR (url_changed_at > ?16 AND imported_at <= ?16))
+  AND (?16 = 0 OR imported_at > ?16)
+  AND (?17 = 0
+       OR (url_changed_at > ?17 AND imported_at <= ?17))
 `
 
 type CountSourcesFilteredParams struct {
@@ -297,6 +380,7 @@ type CountSourcesFilteredParams struct {
 	ReadLater    interface{} `json:"read_later"`
 	Interest     interface{} `json:"interest"`
 	Roots        interface{} `json:"roots"`
+	Activity     interface{} `json:"activity"`
 	Since        interface{} `json:"since"`
 	Until        interface{} `json:"until"`
 	ArrivedSince interface{} `json:"arrived_since"`
@@ -317,6 +401,7 @@ func (q *Queries) CountSourcesFiltered(ctx context.Context, arg CountSourcesFilt
 		arg.ReadLater,
 		arg.Interest,
 		arg.Roots,
+		arg.Activity,
 		arg.Since,
 		arg.Until,
 		arg.ArrivedSince,
@@ -482,8 +567,23 @@ func (q *Queries) ListReadLaterVia(ctx context.Context) ([]string, error) {
 }
 
 const listRecentContentSources = `-- name: ListRecentContentSources :many
-SELECT id, hash, kind, ext, path, url, title, original_name, bytes, pages, tree_state, steps, url_status, url_checked_at, bookmark, imported_at, meta, tags, auto_tags, auto_tags_at, favorite_at, read_later_at, read_later_done_at, read_later_manual, read_later_via, published_at, published_from, url_changed_at FROM sources
-WHERE imported_at >= ?1
+WITH win AS (SELECT ?1 AS activity)
+SELECT sources.id, sources.hash, sources.kind, sources.ext, sources.path, sources.url, sources.title, sources.original_name, sources.bytes, sources.pages, sources.tree_state, sources.steps, sources.url_status, sources.url_checked_at, sources.bookmark, sources.imported_at, sources.meta, sources.tags, sources.auto_tags, sources.auto_tags_at, sources.favorite_at, sources.read_later_at, sources.read_later_done_at, sources.read_later_manual, sources.read_later_via, sources.published_at, sources.published_from, sources.url_changed_at FROM sources, win
+WHERE ((NOT (?1 = 'updated' OR ?1 = 'any')
+         AND (?2 = 0 OR imported_at >= ?2)
+         AND (?3 = 0 OR imported_at < ?3))
+   OR (?1 = 'updated'
+       AND url_changed_at IS NOT NULL
+       AND (?2 = 0
+            OR (url_changed_at >= ?2 AND imported_at < ?2))
+       AND (?3 = 0 OR url_changed_at < ?3))
+   OR (?1 = 'any'
+       AND (((?2 = 0 OR imported_at >= ?2)
+             AND (?3 = 0 OR imported_at < ?3))
+            OR (url_changed_at IS NOT NULL
+                AND (?2 = 0
+                     OR (url_changed_at >= ?2 AND imported_at < ?2))
+                AND (?3 = 0 OR url_changed_at < ?3)))))
   AND bookmark = 0
   AND (CASE WHEN json_valid(meta) THEN
               COALESCE(CAST(json_extract(meta, '$.sitemap') AS TEXT), '')
@@ -494,14 +594,21 @@ WHERE imported_at >= ?1
   AND (CASE WHEN json_valid(meta) THEN
               COALESCE(CAST(json_extract(meta, '$.listing') AS TEXT), '')
             ELSE '' END) NOT IN ('true', '1')
-ORDER BY imported_at DESC
-LIMIT ?3 OFFSET ?2
+ORDER BY (CASE win.activity
+            WHEN 'updated' THEN url_changed_at
+            WHEN 'added' THEN imported_at
+            ELSE COALESCE(url_changed_at, imported_at)
+          END) DESC,
+         imported_at DESC, hash DESC
+LIMIT ?5 OFFSET ?4
 `
 
 type ListRecentContentSourcesParams struct {
-	Since  int64 `json:"since"`
-	Offset int64 `json:"offset"`
-	Limit  int64 `json:"limit"`
+	Activity interface{} `json:"activity"`
+	Since    interface{} `json:"since"`
+	Until    interface{} `json:"until"`
+	Offset   int64       `json:"offset"`
+	Limit    int64       `json:"limit"`
 }
 
 // The query agent's recency window: the newest CONTENT sources (bookmarks and sitemap/feed/listing
@@ -509,8 +616,16 @@ type ListRecentContentSourcesParams struct {
 // agent can cover a whole day without one tool answer hitting the transcript cap. `meta` holds
 // the container flags as the strings "true" (withMetaFields writes strings); the CAST also accepts
 // a JSON boolean on an older row, and CASE keeps json_extract away from damaged JSON.
+// `win` gives the ordering a real column to read: sqlc rewrites the activity macro in a CTE
+// SELECT list but leaves it literal inside ORDER BY, so the CASE reads `win.activity` instead.
 func (q *Queries) ListRecentContentSources(ctx context.Context, arg ListRecentContentSourcesParams) ([]Source, error) {
-	rows, err := q.db.QueryContext(ctx, listRecentContentSources, arg.Since, arg.Offset, arg.Limit)
+	rows, err := q.db.QueryContext(ctx, listRecentContentSources,
+		arg.Activity,
+		arg.Since,
+		arg.Until,
+		arg.Offset,
+		arg.Limit,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -1092,7 +1207,8 @@ func (q *Queries) ListSourcesByWikiPage(ctx context.Context, wikiPage string) ([
 }
 
 const listSourcesFiltered = `-- name: ListSourcesFiltered :many
-SELECT id, hash, kind, ext, path, url, title, original_name, bytes, pages, tree_state, steps, url_status, url_checked_at, bookmark, imported_at, meta, tags, auto_tags, auto_tags_at, favorite_at, read_later_at, read_later_done_at, read_later_manual, read_later_via, published_at, published_from, url_changed_at FROM sources
+WITH win AS (SELECT ?13 AS activity)
+SELECT sources.id, sources.hash, sources.kind, sources.ext, sources.path, sources.url, sources.title, sources.original_name, sources.bytes, sources.pages, sources.tree_state, sources.steps, sources.url_status, sources.url_checked_at, sources.bookmark, sources.imported_at, sources.meta, sources.tags, sources.auto_tags, sources.auto_tags_at, sources.favorite_at, sources.read_later_at, sources.read_later_done_at, sources.read_later_manual, sources.read_later_via, sources.published_at, sources.published_from, sources.url_changed_at FROM sources, win
 WHERE (?1 = '' OR kind = ?1)
   AND (?2 = ''
        OR instr(lower(title), lower(?2)) > 0
@@ -1128,17 +1244,39 @@ WHERE (?1 = '' OR kind = ?1)
   -- an arrival; "recently arrived" asks this question so a crawl cannot flood it.
   AND (?12 = 0
        OR NOT (json_valid(meta) AND json_extract(meta, '$.parent_hash') IS NOT NULL))
-  -- The arrival window, in Unix millis. 0 means "no bound"; Until is exclusive. It lives in SQL so
-  -- a window over an older part of the vault is not lost to the scan limit.
-  AND (?13 = 0 OR imported_at >= ?13)
-  AND (?14 = 0 OR imported_at < ?14)
+  -- The source window bounds ONE timestamp: arrival by default, the last material body change for
+  -- 'updated', either for 'any'. A source that arrived inside the window is new, never updated, so
+  -- the change half excludes an arrival at or after ` + "`" + `since` + "`" + `. 0 means "no bound"; until is exclusive.
+  -- It lives in SQL so a window over an older part of the vault is not lost to the scan limit.
+  AND (
+        (NOT (?13 = 'updated' OR ?13 = 'any')
+         AND (?14 = 0 OR imported_at >= ?14)
+         AND (?15 = 0 OR imported_at < ?15))
+     OR (?13 = 'updated'
+         AND url_changed_at IS NOT NULL
+         AND (?14 = 0
+              OR (url_changed_at >= ?14 AND imported_at < ?14))
+         AND (?15 = 0 OR url_changed_at < ?15))
+     OR (?13 = 'any'
+         AND (((?14 = 0 OR imported_at >= ?14)
+               AND (?15 = 0 OR imported_at < ?15))
+              OR (url_changed_at IS NOT NULL
+                  AND (?14 = 0
+                       OR (url_changed_at >= ?14 AND imported_at < ?14))
+                  AND (?15 = 0 OR url_changed_at < ?15))))
+  )
   -- The Start statistic has two windows against its own watermark: an arrival strictly after it,
   -- and a page whose content changed after it but that did not also just arrive.
-  AND (?15 = 0 OR imported_at > ?15)
-  AND (?16 = 0
-       OR (url_changed_at > ?16 AND imported_at <= ?16))
-ORDER BY COALESCE(url_changed_at, imported_at) DESC, imported_at DESC, hash DESC
-LIMIT ?18 OFFSET ?17
+  AND (?16 = 0 OR imported_at > ?16)
+  AND (?17 = 0
+       OR (url_changed_at > ?17 AND imported_at <= ?17))
+ORDER BY (CASE win.activity
+            WHEN 'added' THEN imported_at
+            WHEN 'updated' THEN url_changed_at
+            ELSE COALESCE(url_changed_at, imported_at)
+          END) DESC,
+         imported_at DESC, hash DESC
+LIMIT ?19 OFFSET ?18
 `
 
 type ListSourcesFilteredParams struct {
@@ -1154,6 +1292,7 @@ type ListSourcesFilteredParams struct {
 	ReadLater    interface{} `json:"read_later"`
 	Interest     interface{} `json:"interest"`
 	Roots        interface{} `json:"roots"`
+	Activity     interface{} `json:"activity"`
 	Since        interface{} `json:"since"`
 	Until        interface{} `json:"until"`
 	ArrivedSince interface{} `json:"arrived_since"`
@@ -1162,9 +1301,11 @@ type ListSourcesFilteredParams struct {
 	Limit        int64       `json:"limit"`
 }
 
-// ACTIVITY, not arrival: the last actual change when there is one, otherwise the arrival. A page
-// rewritten last night belongs above a source that arrived last week, and a check that answered the
-// same page does not move anything. The index expression matches this one.
+// `win` gives the ordering a real column to read: sqlc rewrites the activity macro in a CTE
+// SELECT list but leaves it literal inside ORDER BY, so the CASE reads `win.activity` instead.
+// ORDER BY THE WINDOW'S OWN INSTANT: arrival for 'added', the last change for 'updated', either
+// otherwise. With no activity the list keeps its established ACTIVITY order (the last real change,
+// otherwise the arrival), so nothing a reader sees today moves. The index expressions match these.
 func (q *Queries) ListSourcesFiltered(ctx context.Context, arg ListSourcesFilteredParams) ([]Source, error) {
 	rows, err := q.db.QueryContext(ctx, listSourcesFiltered,
 		arg.Kind,
@@ -1179,6 +1320,7 @@ func (q *Queries) ListSourcesFiltered(ctx context.Context, arg ListSourcesFilter
 		arg.ReadLater,
 		arg.Interest,
 		arg.Roots,
+		arg.Activity,
 		arg.Since,
 		arg.Until,
 		arg.ArrivedSince,
@@ -1270,15 +1412,31 @@ WHERE (?1 = '' OR kind = ?1)
        OR instr(read_later_via, '"' || ?10 || '"') > 0)
   AND (?11 = 0
        OR NOT (json_valid(meta) AND json_extract(meta, '$.parent_hash') IS NOT NULL))
-  AND (?12 = 0 OR imported_at >= ?12)
-  AND (?13 = 0 OR imported_at < ?13)
+  -- The same source window as the list: one timestamp, chosen by ` + "`" + `activity` + "`" + `.
+  AND (
+        (NOT (?12 = 'updated' OR ?12 = 'any')
+         AND (?13 = 0 OR imported_at >= ?13)
+         AND (?14 = 0 OR imported_at < ?14))
+     OR (?12 = 'updated'
+         AND url_changed_at IS NOT NULL
+         AND (?13 = 0
+              OR (url_changed_at >= ?13 AND imported_at < ?13))
+         AND (?14 = 0 OR url_changed_at < ?14))
+     OR (?12 = 'any'
+         AND (((?13 = 0 OR imported_at >= ?13)
+               AND (?14 = 0 OR imported_at < ?14))
+              OR (url_changed_at IS NOT NULL
+                  AND (?13 = 0
+                       OR (url_changed_at >= ?13 AND imported_at < ?13))
+                  AND (?14 = 0 OR url_changed_at < ?14))))
+  )
   -- The Start statistic has two windows against its own watermark: an arrival strictly after it,
   -- and a page whose content changed after it but that did not also just arrive.
-  AND (?14 = 0 OR imported_at > ?14)
-  AND (?15 = 0
-       OR (url_changed_at > ?15 AND imported_at <= ?15))
+  AND (?15 = 0 OR imported_at > ?15)
+  AND (?16 = 0
+       OR (url_changed_at > ?16 AND imported_at <= ?16))
 ORDER BY read_later_at ASC, imported_at DESC
-LIMIT ?17 OFFSET ?16
+LIMIT ?18 OFFSET ?17
 `
 
 type ListSourcesQueueParams struct {
@@ -1293,6 +1451,7 @@ type ListSourcesQueueParams struct {
 	Favorite     interface{} `json:"favorite"`
 	Interest     interface{} `json:"interest"`
 	Roots        interface{} `json:"roots"`
+	Activity     interface{} `json:"activity"`
 	Since        interface{} `json:"since"`
 	Until        interface{} `json:"until"`
 	ArrivedSince interface{} `json:"arrived_since"`
@@ -1317,6 +1476,7 @@ func (q *Queries) ListSourcesQueue(ctx context.Context, arg ListSourcesQueuePara
 		arg.Favorite,
 		arg.Interest,
 		arg.Roots,
+		arg.Activity,
 		arg.Since,
 		arg.Until,
 		arg.ArrivedSince,

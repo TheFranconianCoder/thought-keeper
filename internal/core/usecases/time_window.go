@@ -6,7 +6,26 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/TheFranconianCoder/thought-keeper/internal/core/entities"
 )
+
+// ParseSourceActivity turns an activity argument into the mode a source window bounds. The zero
+// value is arrival, so an empty argument keeps every existing caller on the arrival window. The
+// words are the ones a model or a reader actually writes; anything else is an error that names the
+// enum instead of silently answering arrival.
+func ParseSourceActivity(raw string) (entities.SourceActivity, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "added", "new", "arrival":
+		return entities.SourceActivityAdded, nil
+	case "updated", "changed":
+		return entities.SourceActivityUpdated, nil
+	case "any", "both":
+		return entities.SourceActivityAny, nil
+	}
+	return entities.SourceActivityAdded, fmt.Errorf(
+		"invalid activity %q: use added, updated or any", raw)
+}
 
 // ParseSince turns a question's time window into an absolute instant. It accepts an RFC3339
 // timestamp or a duration back from now ("24h", "168h", "7d", "1w"). An empty value means "no

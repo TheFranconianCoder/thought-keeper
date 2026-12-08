@@ -247,6 +247,26 @@ func (h SourcesHandler) List(w http.ResponseWriter, r *http.Request) {
 		}
 		filter.Since = since
 	}
+	// Until is the exclusive upper bound of the same window; the assistant hands it over as an
+	// absolute instant so the same address means the same list tomorrow. It is RFC3339Nano for the
+	// same reason `since` is: a window resolved at run time keeps its sub-second precision.
+	if raw := strings.TrimSpace(q.Get("until")); raw != "" {
+		until, tErr := time.Parse(time.RFC3339Nano, raw)
+		if tErr != nil {
+			payloads.WriteError(w, types.New("invalid_body", "until must be an RFC3339 instant", tErr))
+			return
+		}
+		filter.Until = until
+	}
+	// The window bounds ONE timestamp. An unknown mode is a bad request, never a silent arrival.
+	if raw := strings.TrimSpace(q.Get("activity")); raw != "" {
+		activity, aErr := usecases.ParseSourceActivity(raw)
+		if aErr != nil {
+			payloads.WriteError(w, types.New("invalid_body", aErr.Error(), nil))
+			return
+		}
+		filter.Activity = activity
+	}
 	// The Start statistic's two windows, resolved against its own watermark on the client. They are
 	// strict and independent: `arrived_since` counts arrivals, `changed_since` counts content
 	// changes of sources that did not also just arrive.

@@ -44,6 +44,8 @@ type CommandCriteria struct {
 	Order         string         `json:"order,omitempty"`
 	BookmarksOnly bool           `json:"bookmarks_only,omitempty"`
 	AttachedOnly  bool           `json:"attached_only,omitempty"`
+	// Activity is which source timestamp the window bounds: "added", "updated" or "any".
+	Activity string `json:"activity,omitempty"`
 }
 
 // CommandName is one mapped vocabulary name and what it contributed.

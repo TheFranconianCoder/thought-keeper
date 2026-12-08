@@ -3,6 +3,7 @@ package usecases
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/oklog/ulid/v2"
 
@@ -128,6 +129,35 @@ func TestParseCommand(t *testing.T) {
 				}
 			},
 		},
+		{
+			text:  "Zeig mir die Quellen, die letzte Woche aktualisiert wurden",
+			lens:  entities.CommandSources,
+			route: "filter",
+			check: func(t *testing.T, c entities.CommandCriteria) {
+				same(t, "activity", string(c.Activity), string(entities.SourceActivityUpdated))
+				same(t, "window", c.Window.Spec, "last-week")
+				same(t, "text", c.Text, "")
+			},
+		},
+		{
+			text:  "Sources updated this week",
+			lens:  entities.CommandSources,
+			route: "filter",
+			check: func(t *testing.T, c entities.CommandCriteria) {
+				same(t, "activity", string(c.Activity), string(entities.SourceActivityUpdated))
+				same(t, "text", c.Text, "")
+			},
+		},
+		{
+			text:  "Quellen, die neu oder aktualisiert wurden, letzte Woche",
+			lens:  entities.CommandSources,
+			route: "filter",
+			check: func(t *testing.T, c entities.CommandCriteria) {
+				same(t, "activity", string(c.Activity), string(entities.SourceActivityAny))
+				same(t, "window", c.Window.Spec, "last-week")
+				same(t, "text", c.Text, "")
+			},
+		},
 	}
 
 	for _, tc := range cases {
@@ -160,6 +190,32 @@ func TestReconcileCriteriaMovesTopicToProvenance(t *testing.T) {
 	}
 	if !parsed.Criteria.NarrowsSources() {
 		t.Fatal("a provenance topic does not narrow a source list")
+	}
+}
+
+// An "any" activity with no window narrows nothing: it is read as no activity and the note says
+// so, instead of pretending a filter matched the whole vault.
+func TestReconcileCriteriaDropsActivityWithoutWindow(t *testing.T) {
+	parsed := ParsedCommand{
+		Lens:     entities.CommandSources,
+		Criteria: entities.CommandCriteria{Activity: entities.SourceActivityAny},
+	}
+	reconcileCriteria(&parsed)
+	same(t, "activity", string(parsed.Criteria.Activity), string(entities.SourceActivityAdded))
+	if len(parsed.Notes) == 0 {
+		t.Fatal("the dropped activity was not named")
+	}
+
+	// A claims or wiki reading has no source activity: it is dropped and named, the window stays.
+	claims := ParsedCommand{Lens: entities.CommandClaims, Criteria: entities.CommandCriteria{
+		Topic: "caching", Activity: entities.SourceActivityUpdated,
+		Window: entities.CommandWindow{Spec: "last-week"},
+	}}
+	reconcileCriteria(&claims)
+	same(t, "claims activity", string(claims.Criteria.Activity), string(entities.SourceActivityAdded))
+	same(t, "claims window", claims.Criteria.Window.Spec, "last-week")
+	if len(claims.Notes) == 0 {
+		t.Fatal("the dropped claim activity was not named")
 	}
 }
 
@@ -307,6 +363,47 @@ func TestCommandURL(t *testing.T) {
 	searched.Criteria = entities.CommandCriteria{Text: "cloud computing"}
 	if got := CommandURL(searched); got != "#/sources?command="+id.String() {
 		t.Fatalf("free text leaked into the address: %q", got)
+	}
+
+	// A windowless update is the established named filter, not an activity with no bound.
+	windowlessUpdate := base
+	windowlessUpdate.Criteria = entities.CommandCriteria{Activity: entities.SourceActivityUpdated}
+	if got := CommandURL(windowlessUpdate); got != "#/sources?changed=1&command="+id.String() {
+		t.Fatalf("windowless update url = %q", got)
+	}
+
+	// A resolved window travels as absolute instants, with its mode beside it.
+	from := time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+	to := time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC)
+	windowedUpdate := base
+	windowedUpdate.Criteria = entities.CommandCriteria{
+		Activity: entities.SourceActivityUpdated,
+		Window:   entities.CommandWindow{Spec: "last-week", From: from, To: to},
+	}
+	wantURL := "#/sources?activity=updated&command=" + id.String() +
+		"&since=2026-11-30T00%3A00%3A00Z&until=2026-12-07T00%3A00%3A00Z"
+	if got := CommandURL(windowedUpdate); got != wantURL {
+		t.Fatalf("windowed update url = %q, want %q", got, wantURL)
+	}
+
+	anyMode := base
+	anyMode.Criteria = entities.CommandCriteria{
+		Activity: entities.SourceActivityAny,
+		Window:   entities.CommandWindow{Spec: "last-week", From: from, To: to},
+	}
+	if got := CommandURL(anyMode); !strings.Contains(got, "activity=any") {
+		t.Fatalf("any url = %q, want the activity", got)
+	}
+
+	// The default activity emits no mode, only the window.
+	defaultWindow := base
+	defaultWindow.Criteria = entities.CommandCriteria{
+		Window: entities.CommandWindow{Spec: "last-week", From: from, To: to},
+	}
+	if got := CommandURL(defaultWindow); strings.Contains(got, "activity=") {
+		t.Fatalf("default arrival url = %q, want no activity", got)
+	} else if !strings.Contains(got, "since=") || !strings.Contains(got, "until=") {
+		t.Fatalf("default arrival url = %q, want the window", got)
 	}
 
 	claims := base

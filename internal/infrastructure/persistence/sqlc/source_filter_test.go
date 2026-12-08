@@ -269,3 +269,96 @@ func TestSourceActivityWindows(t *testing.T) {
 	check("changed since later", entities.SourceFilter{ChangedSince: base.Add(2 * time.Hour)}, 0)
 	check("no window", entities.SourceFilter{}, 6)
 }
+
+// TestSourceListActivityWindows: the Sources list and its count use one window over one timestamp.
+// `updated` keeps sources whose stored body changed inside the window and did not also arrive there;
+// `any` unions the two without overlap; `until` stays exclusive.
+func TestSourceListActivityWindows(t *testing.T) {
+	ctx := context.Background()
+	db, err := persistence.Open(filepath.Join(t.TempDir(), "index.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	if err := persistence.Migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	repo := NewSourceRepository(db)
+	base := time.UnixMilli(1_700_000_000_000).UTC()
+	insert := func(hash, title string, arrived time.Time) {
+		t.Helper()
+		if err := repo.UpsertSource(ctx, entities.Source{
+			ID: ulid.Make(), Hash: hash, Kind: entities.SourceKindURL, Ext: ".url",
+			Path: hash + ".url", Title: title, Bytes: 1, TreeState: entities.TreeNone,
+			ImportedAt: arrived, Meta: `{"url":"https://example.com"}`,
+		}); err != nil {
+			t.Fatalf("source %s: %v", title, err)
+		}
+	}
+	hashOldChanged := strings.Repeat("b1", 32)
+	hashNewChanged := strings.Repeat("b2", 32)
+	hashOld := strings.Repeat("b3", 32)
+	hashAtUntil := strings.Repeat("b4", 32)
+	hashNew := strings.Repeat("b5", 32)
+	insert(hashOldChanged, "old but changed", base.Add(-72*time.Hour))
+	insert(hashNewChanged, "arrived and changed", base.Add(-time.Hour))
+	insert(hashOld, "old and unchanged", base.Add(-72*time.Hour))
+	insert(hashAtUntil, "changed at until", base.Add(-72*time.Hour))
+	insert(hashNew, "plain arrival", base.Add(-2*time.Hour))
+	for hash, at := range map[string]time.Time{
+		hashOldChanged: base.Add(-2 * time.Hour),
+		hashNewChanged: base.Add(-30 * time.Minute),
+		hashAtUntil:    base,
+	} {
+		if err := repo.SetSourceURLChanged(ctx, hash, at); err != nil {
+			t.Fatalf("changed %s: %v", hash, err)
+		}
+	}
+
+	check := func(name string, filter entities.SourceFilter, want int) {
+		t.Helper()
+		rows, err := repo.ListSources(ctx, filter, 100, 0)
+		if err != nil {
+			t.Fatalf("%s: list: %v", name, err)
+		}
+		if len(rows) != want {
+			t.Errorf("%s: rows = %d, want %d", name, len(rows), want)
+		}
+		n, err := repo.CountSources(ctx, filter)
+		if err != nil {
+			t.Fatalf("%s: count: %v", name, err)
+		}
+		if n != want {
+			t.Errorf("%s: count = %d, want %d", name, n, want)
+		}
+	}
+
+	since, until := base.Add(-24*time.Hour), base
+	check("added", entities.SourceFilter{Activity: entities.SourceActivityAdded, Since: since, Until: until}, 2)
+	check("updated", entities.SourceFilter{Activity: entities.SourceActivityUpdated, Since: since, Until: until}, 1)
+	check("any", entities.SourceFilter{Activity: entities.SourceActivityAny, Since: since, Until: until}, 3)
+	// The combination `updated` + `until`: the changed source at base-2h is before base-1h and stays,
+	// the one changed at base-30m is inside and is excluded by `until`.
+	check("updated until", entities.SourceFilter{
+		Activity: entities.SourceActivityUpdated, Since: since, Until: base.Add(-time.Hour),
+	}, 1)
+	check("updated until too early", entities.SourceFilter{
+		Activity: entities.SourceActivityUpdated, Since: since, Until: base.Add(-3 * time.Hour),
+	}, 0)
+
+	// The order follows the window's own instant: the freshly changed page leads `any`.
+	rows, err := repo.ListSources(ctx, entities.SourceFilter{
+		Activity: entities.SourceActivityAny, Since: since, Until: until,
+	}, 100, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) == 0 || rows[0].Hash != hashNewChanged {
+		t.Fatalf("any first = %v, want the most recently changed source", func() string {
+			if len(rows) == 0 {
+				return "none"
+			}
+			return rows[0].Hash
+		}())
+	}
+}

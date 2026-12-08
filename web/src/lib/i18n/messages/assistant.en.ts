@@ -72,6 +72,8 @@ export const assistantEn: Record<string, string> = {
   'assistant.criteria.topic': 'topic {topic}',
   'assistant.criteria.kind': 'kind {kind}',
   'assistant.criteria.window.sources': 'added {window}',
+  'assistant.criteria.window.sources.updated': 'updated {window}',
+  'assistant.criteria.window.sources.any': 'added or updated {window}',
   'assistant.criteria.window.claims': 'created {window}',
   'assistant.criteria.window.wiki': 'edited {window}',
   'assistant.criteria.window': 'within {window}',

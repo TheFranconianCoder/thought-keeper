@@ -83,7 +83,9 @@ have their own languages (`language.ui`, `language.claims`, `language.summary`; 
 to English).
 **Ask** puts a question in flight directly in the saved-query list, with its status, and runs
 questions in parallel, so the reader never waits on a spinner to ask the next one; a saved query's
-row carries the same actions as a source row (open, ask again, delete). A source page's **Ask**
+row carries the same actions as a source row (open, ask again, delete). A question can bound arrivals,
+material changes, or both, and the Sources list reads the same window. A source that arrived in the
+window is new, never updated. A source page's **Ask**
 action scopes the composer to that one source — the reference sits under the input, and the answer
 may use nothing else. The **source lists are
 windowed**: filters and paging are server-side, only the visible range (± overscan) is read, and the

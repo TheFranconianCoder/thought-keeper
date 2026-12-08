@@ -34,17 +34,19 @@ type PartialCommandWindow struct {
 // PartialCommandCriteria is the interpretation a command was resolved from: what the banner shows
 // ("applied: tag cloud · added yesterday · plant open") and what "run again" re-resolves.
 type PartialCommandCriteria struct {
-	Text          string
-	Terms         []string
-	Tag           string
-	Kind          string
-	Topic         string
-	FromTopic     string
-	Tags          []string
-	Topics        []string
-	Source        string
-	Atom          string
-	Window        PartialCommandWindow
+	Text      string
+	Terms     []string
+	Tag       string
+	Kind      string
+	Topic     string
+	FromTopic string
+	Tags      []string
+	Topics    []string
+	Source    string
+	Atom      string
+	Window    PartialCommandWindow
+	// Activity says which source timestamp the window bounds: "" (arrival), "updated" or "any".
+	Activity      string
 	State         string
 	Order         string
 	BookmarksOnly bool

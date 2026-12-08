@@ -73,6 +73,17 @@
   const interestSlug = $derived(
     router.current.view === 'sources' ? (router.current.params.get('interest') ?? '') : '',
   );
+  // The source window is part of the ADDRESS when the assistant hands one over: the activity and
+  // the two absolute instants. Reading them here keeps the list and the banner on one set.
+  const activityParam = $derived(
+    router.current.view === 'sources' ? (router.current.params.get('activity') ?? '') : '',
+  );
+  const sinceParam = $derived(
+    router.current.view === 'sources' ? (router.current.params.get('since') ?? '') : '',
+  );
+  const untilParam = $derived(
+    router.current.view === 'sources' ? (router.current.params.get('until') ?? '') : '',
+  );
   const activeFilter = $derived<SourceListFilter>({
     kind: sources.kind === 'all' ? '' : sources.kind,
     query: sources.query,
@@ -85,6 +96,9 @@
     favoriteOnly: favoritesOnly,
     readLaterOnly,
     interest: interestSlug,
+    activity: activityParam,
+    since: sinceParam,
+    until: untilParam,
   });
   const hasFilter = $derived(
     !!sources.query.trim() ||
@@ -93,7 +107,10 @@
       sources.attachedOnly ||
       changedOnly ||
       favoritesOnly ||
-      readLaterOnly,
+      readLaterOnly ||
+      !!activityParam ||
+      !!sinceParam ||
+      !!untilParam,
   );
 
   // An assistant result arrives as an address, and the address is the truth about what is shown: the
@@ -125,6 +142,9 @@
       favoriteOnly: router.current.params.get('favorite') === '1',
       readLaterOnly: router.current.params.get('readlater') === '1',
       interest: router.current.params.get('interest') ?? '',
+      activity: router.current.params.get('activity') ?? '',
+      since: router.current.params.get('since') ?? '',
+      until: router.current.params.get('until') ?? '',
     }),
   );
   // The first page must be read even before the total is known: the list cannot ask for a range
