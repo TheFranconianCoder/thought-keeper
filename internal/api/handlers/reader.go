@@ -44,11 +44,12 @@ func (h ReaderHandler) Get(w http.ResponseWriter, r *http.Request) {
 	payloads.WriteJSON(w, http.StatusOK, payloads.ReaderStateFromUseCase(st))
 }
 
-// Activate serves POST /api/v1/reader/active?scope=sources|start. It is the client saying "I am
-// active and showing this lens"; the answer carries the baseline that lens marks from. Only the
-// Sources list moves the watermark; the Start lens only summarizes the batch, so its call writes
-// nothing — and an older client that omits the scope can never clear the list's marks. One moved
-// watermark publishes one `reader` frame; a call that changed nothing publishes none.
+// Activate serves POST /api/v1/reader/active?scope=sources|asks|start. It is the client saying "I
+// am active and showing this lens"; the answer carries the baseline that lens marks from. Only the
+// Sources list moves the source watermark and only the Ask list moves the answer watermark; the
+// Start lens only summarizes both batches, so its call writes nothing — and an older client that
+// omits the scope can never clear a list's marks. One moved watermark publishes one `reader` frame
+// carrying its batch; a call that changed nothing publishes none.
 func (h ReaderHandler) Activate(w http.ResponseWriter, r *http.Request) {
 	if h.Activator == nil {
 		payloads.WriteError(w, types.ErrNotFound)
@@ -59,7 +60,7 @@ func (h ReaderHandler) Activate(w http.ResponseWriter, r *http.Request) {
 		scope = entities.ReaderScopeStart
 	}
 	if !scope.Valid() {
-		payloads.WriteError(w, types.New("invalid_body", "scope must be start or sources", nil))
+		payloads.WriteError(w, types.New("invalid_body", "scope must be start, sources or asks", nil))
 		return
 	}
 	act, err := h.Activator(r.Context(), scope)

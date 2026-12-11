@@ -8,11 +8,14 @@ vi.mock('./api', () => ({
 
 import { api } from './api';
 import {
+  activateAsks,
   activateSources,
   applySharedSeen,
+  isAskNew,
   isNew,
   isSourceNew,
   isSourceUpdated,
+  markAskOpened,
   markSourceOpened,
   newSources,
   refreshNewSources,
@@ -21,9 +24,11 @@ import {
 
 const reset = (): void => {
   newSources.sources = { since: '', seenAt: '', ack: 'idle' };
+  newSources.asks = { since: '', seenAt: '', ack: 'idle' };
   newSources.active = false;
   newSources.primary = false;
   newSources.opened = [];
+  newSources.openedAsks = [];
   newSources.loaded = false;
 };
 
@@ -129,7 +134,7 @@ describe('the shared watermark', () => {
   it('clears this window\'s marks when another client moves it', () => {
     newSources.sources.since = '2026-11-07T07:00:00Z';
     newSources.sources.seenAt = '2026-11-07T07:00:00Z';
-    applySharedSeen('2026-11-07T09:00:00Z');
+    applySharedSeen('sources', '2026-11-07T09:00:00Z');
     expect(newSources.sources.seenAt).toBe('2026-11-07T09:00:00Z');
     expect(newSources.sources.since).toBe('2026-11-07T09:00:00Z');
   });
@@ -137,7 +142,7 @@ describe('the shared watermark', () => {
   it('ignores an older frame, so a late arrival cannot re-open what was seen', () => {
     newSources.sources.since = '2026-11-07T09:00:00Z';
     newSources.sources.seenAt = '2026-11-07T09:00:00Z';
-    applySharedSeen('2026-11-07T08:00:00Z');
+    applySharedSeen('sources', '2026-11-07T08:00:00Z');
     expect(newSources.sources.since).toBe('2026-11-07T09:00:00Z');
   });
 
@@ -238,5 +243,40 @@ describe('acknowledging a phase', () => {
     newSources.sources.ack = 'done';
     await activateSources();
     expect(vi.mocked(api.readerActive)).not.toHaveBeenCalled();
+  });
+});
+
+describe('the answer batch', () => {
+  afterEach(reset);
+
+  it('marks an answer newer than the baselines and drops the row when opened', () => {
+    newSources.asks.since = '2026-11-07T08:00:00Z';
+    const ask = { id: 'a1', created_at: '2026-11-07T09:00:00Z' };
+    expect(isAskNew(ask)).toBe(true);
+    markAskOpened(ask.id);
+    expect(isAskNew(ask)).toBe(false);
+  });
+
+  it('settles only the ask batch, never the sources one', async () => {
+    newSources.active = true;
+    newSources.primary = true;
+    newSources.sources.since = '2026-11-01T08:00:00Z';
+    vi.mocked(api.readerActive).mockResolvedValue({
+      scope: 'asks',
+      since: '2026-11-07T08:00:00Z',
+      seen_at: '2026-11-07T09:00:00Z',
+    });
+    await activateAsks();
+    expect(vi.mocked(api.readerActive)).toHaveBeenCalledWith('asks', expect.anything());
+    expect(newSources.asks.since).toBe('2026-11-07T08:00:00Z');
+    expect(newSources.asks.seenAt).toBe('2026-11-07T09:00:00Z');
+    expect(newSources.sources.since).toBe('2026-11-01T08:00:00Z');
+  });
+
+  it('applies a shared ask instant to the ask batch alone', () => {
+    applySharedSeen('asks', '2026-11-07T09:00:00Z');
+    expect(newSources.asks.seenAt).toBe('2026-11-07T09:00:00Z');
+    expect(newSources.asks.since).toBe('2026-11-07T09:00:00Z');
+    expect(newSources.sources.seenAt).toBe('');
   });
 });

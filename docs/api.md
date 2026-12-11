@@ -16,8 +16,8 @@ the stable `WikiHash`); topics by name.** Long operations return a run id.
 | `GET` | `/api/v1/config` | The RUNNING configuration for the Config overlay: `path` (the resolved machine file), `vault_path` (the vault's own file, `<vault>/vault.yaml`), `vault_exists` (the vault carries one), `exists` (false = no machine file), `changed` (the file on disk differs from what the process runs, compared by effective value), `error` (a broken file; the running values are still listed) and `sections` in struct order. Each field carries `key` (the dotted YAML path), `kind` (`string`, `bool`, `int`, `float`, `duration`, `list`, `map`, `path` or `tool`), `value`, `resolved` (for a path or tool: the absolute directory or binary the process uses; empty when a tool is not found), `lookup` (for a tool: the name searched on PATH — `lightpanda` when `browser.path` is empty), `source` (`file` means the machine's YAML, `vault` the vault's own file, `environment` or `default`), `scope` (`vault` when the knob is stored in the vault's file, `machine` otherwise), `env` (the variable that decided an environment value), `restart` (true when a change would need a new process), `writable` (true for either writable set; an environment-owned value is still refused), `tier` (`basic` for the curated set, `advanced` for the expert set behind the overlay's reveal, absent when read-only), and `options` for an enumeration. Secrets never leave the process: `openai.api_key` has `value: null` and `set`, and `openai.headers` names the header NAMES only |
 | `PUT` | `/api/v1/config` | Write a patch (`{values:{key:value,…}}`) and apply it in the running process. Only the two writable sets are accepted (the curated set and Advanced); a key outside them or an environment-owned value is `400 invalid_body`, a value `Validate` rejects is `422 unparsed`. The right file is written first — a vault-scoped key to `<vault>/vault.yaml`, everything else to the machine's config (comments preserved, `${VAR}` kept as a reference, `<file>.bak`, merged result validated before either file is replaced) — then the apply is queued behind the exclusive gate — the answer is `202 {queued:true, config}` with the RUNNING view, which still shows `changed:true` until the swap lands |
 | `POST` | `/api/v1/config/reload` | Apply the file as it is on disk (an edit over SSH), without a restart. `202 {queued:true, config}` |
-| `GET` | `/api/v1/reader` | The **seen watermark**: `{sources_seen_at}` (RFC3339, absent until the vault is acknowledged). It names the batch of sources the reader has not opened the list on yet — the arrivals and the real content changes — and it answers both the Start statistic and the list's **new**/**updated** marks. One record per vault (`<vault>/.thought-keeper/reader/seen.md`), not per client |
-| `POST` | `/api/v1/reader/active?scope=start\|sources` | A client became active while ONE lens is visible. `200 {scope, since, seen_at}` — `since` is the baseline that lens marks from (absent on the vault's first acknowledgment, when nothing is new), `seen_at` is the watermark after the call. **`scope=sources` acknowledges the batch**: the watermark moves forward to the newest activity (a vault's first acknowledgment initializes it to "now") and one `reader` event names it. **`scope=start` (or an absent scope) settles nothing** — the front door only summarizes the batch, so it answers the current baseline and writes no file, and an older client that omits the scope can never clear the list's marks; any other value is `400 invalid_body`. The watermark only moves forward, and only when there is something later than it. No gate: it is app state, not a pipeline write. The repair guard still refuses it while the index is rebuilt |
+| `GET` | `/api/v1/reader` | The **seen watermarks**: `{sources_seen_at, asks_seen_at}` (RFC3339, each absent until its batch is acknowledged). `sources_seen_at` names the batch of sources the reader has not opened the Sources list on yet (arrivals and real content changes); `asks_seen_at` names the batch of finished answers the Ask list has not been opened on yet. They answer the Start statistics and the lists' **new** marks. One record per vault (`<vault>/.thought-keeper/reader/seen.md`), not per client |
+| `POST` | `/api/v1/reader/active?scope=start\|sources\|asks` | A client became active while ONE lens is visible. `200 {scope, since, seen_at}` — `since` is the baseline that lens marks from (absent on that batch's first acknowledgment, when nothing is new), `seen_at` is the watermark after the call. **`scope=sources` acknowledges the source batch** and **`scope=asks` acknowledges the answer batch**; each moves only its own instant (sources to the newest activity, asks to the newest stored creation) and one `reader` event names the scope. **`scope=start` (or an absent scope) settles nothing** — the front door only summarizes both batches, so it answers the current baseline and writes no file. Each watermark only moves forward, and only when there is something later than it. No gate: it is app state, not a pipeline write. The repair guard still refuses it while the index is rebuilt |
 | `GET` | `/api/v1/pipeline` | Global step status: documents or clusters, queued counts, `jobs`, the index rebuild (`repair`) while one runs, and `model_window: {closed, opens_at}` while a derivation window is closed (the work waits, nothing is broken; capture, the cluster step and Ask are not held) |
 | `POST` | `/api/v1/cluster` | Queue the cluster step by hand (waits for the gate) |
 | `POST` | `/api/v1/reconcile` | Run the consistency job by hand |
@@ -78,9 +78,15 @@ the stable `WikiHash`); topics by name.** Long operations return a run id.
 | `POST` | `/api/v1/vocabulary/retopic` | Re-derive the topics of the claims the shelf could not take, from the claims' own text, resolving every answer onto the shelf. Queue: the names outside the shelf that no pass has answered for yet, most used first, asked in batches of 100 with four questions in flight; a name is recorded in `Relabelled` once its claims have been attempted, so a fine name that is the subject itself is a remainder, not a queue. Progress is measured in CLAIMS (`off_shelf` / `retopic_claims`), not names. Bounded per pass (`vocabulary.retopic.budget`); it runs by itself. `202 {run_id}` |
 | `POST` | `/api/v1/vocabulary/rebranch` | Alias of `retopic` (legacy name) |
 | `GET` | `/api/v1/search` | Lexical search: `q, layer=atoms\|sources, limit` (claims use FTS5; sources match the list's title/URL/tag fields) |
-| `GET` | `/api/v1/asks` | Saved Ask conversations |
-| `GET` | `/api/v1/asks/{id}` | One saved question and answer |
+| `GET` | `/api/v1/asks` | Saved Ask conversations. Each row may carry `automation: {slug, name, from, to}` (a scheduled answer's provenance, with the rule's current name) |
+| `GET` | `/api/v1/asks/unseen?since=<RFC3339>` | The answer batch created after `since`: `{count, asks, oldest_at}`. `count` is the whole batch, `asks` the newest page, `oldest_at` the oldest creation. A missing or unparsable `since` is `400 invalid_body` |
+| `GET` | `/api/v1/asks/{id}` | One saved question and answer (with the same `automation` block) |
 | `DELETE` | `/api/v1/asks/{id}` | Move a saved Ask to `.trash/asks/` |
+| `GET` | `/api/v1/automations` | The reader's standing questions, each with `next_run_at` and its run block (`last_due_at`, `last_run_at`, `last_run_id`, `last_status`, `last_error`, `last_ok_at`, `running`) |
+| `POST` | `/api/v1/automations` | Create a rule `{name, question, source?, schedule:{kind,time,weekday?,day?}, zone, enabled?}` → `201`. A rejected definition is `400 invalid_automation` |
+| `PUT` | `/api/v1/automations/{slug}` | Update a rule's definition. The slug is stable; the run block is preserved |
+| `DELETE` | `/api/v1/automations/{slug}` | Delete a rule. Its answers stay |
+| `POST` | `/api/v1/automations/{slug}/run` | Start the occurrence now → `202 {run_id}`. It is an ordinary query run |
 | `POST` | `/api/v1/query` | Ask the claims `{question, source?}` → `202 {run_id}` |
 | `POST` | `/api/v1/commands` | **The assistant.** `{text, context?}` (`context: {view, id, timezone?}` names the surface the request was made from, so "this claim" resolves and "yesterday" uses the reader's calendar) → `201` with the command record (`id, lens, url, criteria` incl. `criteria.window`/`criteria.terms`, `total, vault, scanned, took_ms, items`). Synchronous: the reading plus one bounded completion. An utterance that names no lens and no criterion answers `422 unparsed` — never "the whole vault". Publishes the `command` event (`running` → `done`) so every open window follows it |
 | `GET` | `/api/v1/commands` | The command history, newest first (`limit, offset`) |
@@ -135,18 +141,22 @@ is read by id.
 One SSE stream (`GET /api/v1/events`) pushes events by type:
 
 `run` · `source` · `wiki` · `clusters` · `findings` · `urls` · `pipeline` · `progress` · `log` ·
-`vocabulary` · `interests` · `command` · `reader`
+`vocabulary` · `interests` · `automation` · `command` · `reader`
 
 `interests` is a state event: a rule was saved or deleted, or a match queued a source. The rule list
 and its open counts are re-read; the queue rows are source rows and ride the `source` scope.
 
-`reader` is a state event: `{scope, seen_at}` when another client opened the list and moved the seen
-watermark. Only the Sources lens moves it, so `scope` is `sources`; a client applies the instant only
-forward, and a late frame can never re-open what was already seen. It is what removes the same
-sources from "new" on every other client — and what clears the front door's statistic there too,
-because both read the one watermark.
+`reader` is a state event: `{scope, seen_at}` when another client opened a list and moved that
+batch's watermark. `scope` is `sources` for the Sources list and `asks` for the Ask list; a client
+applies the instant only forward, and only to that batch, so a late frame can never re-open what was
+already seen. It is what removes the same sources (or answers) from "new" on every other client —
+and what clears the front door's statistic there too, because it reads the same instants.
 
-State events coalesce per type and are never dropped; `progress` coalesces per source; `log` is a
+`automation` is a state event: `{slug}` when a rule was saved or deleted, or one of its runs started
+or ended. The rule list is re-read and the unseen-answer batch is refreshed.
+
+State events coalesce per type and are never dropped; `progress` coalesces per source, `reader` per
+batch (`reader#sources`, `reader#asks`), because neither watermark subsumes the other; `log` is a
 bounded live tail. The PWA patches only the containers each event names. See `pwa.md`.
 
 `command` is the one event that carries an ACTION rather than a container name:

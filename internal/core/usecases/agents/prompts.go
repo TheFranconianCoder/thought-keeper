@@ -232,6 +232,21 @@ Rules:
 - Keep it short and structured.`, title, hash)
 }
 
+// AutomationWindowSystem is the paragraph a scheduled question adds to its system prompt. The
+// window is ABSOLUTE and belongs to the run: it is never parsed out of the question, and the agent
+// neither widens nor narrows it (ADR 0017).
+func AutomationWindowSystem(name, slug string, from, to time.Time) string {
+	return fmt.Sprintf(`This question is a scheduled automation "%s" (slug %s).
+It covers the ABSOLUTE window from %s to %s (UTC). The window belongs to the run and is not in
+question: never widen it, never narrow it, and never translate it into a rolling phrase.
+When you need what arrived or changed in that window, call list_sources with
+since=%s and cover every page of the window before you answer (a question scoped to one source reads
+that source instead).
+If the window is empty, say so plainly.`,
+		name, slug, from.UTC().Format(time.RFC3339), to.UTC().Format(time.RFC3339),
+		from.UTC().Format(time.RFC3339))
+}
+
 // QueryUser is the user message for a query.
 func QueryUser(question string, languages []string, now time.Time) string {
 	var b strings.Builder

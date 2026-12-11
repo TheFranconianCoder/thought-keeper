@@ -244,6 +244,11 @@ type App struct {
 	clusterPhase     string
 	// vocabularyReconcile adopts the baseline (the names that exist) before a curation asks the
 	// model: the vault is the truth about which names there are, so that is not a decision.
+	// automationRunMu orders the two writes one attempt makes: the "running" record that settles the
+	// occurrence and the outcome the worker records when the run ends. Without it a run that fails
+	// (or succeeds) before its attempt write lands would be overwritten by that write, hiding the
+	// outcome and reverting the window's baseline (ADR 0016).
+	automationRunMu sync.Mutex
 
 	hub *stream.Hub
 
@@ -1126,6 +1131,7 @@ func (a *App) startWorkers() {
 	go a.fetchWorker()
 	go a.watchClaims()
 	go a.reconcileWorker()
+	go a.automationWorker()
 }
 
 // startRunWorkers starts the distill and query workers for the CURRENT config. A previous generation
@@ -1170,7 +1176,7 @@ func (a *App) applyMemoryLimit(mb int) {
 func (a *App) buildWiring(cfg config.Config) registry.Deps {
 	return registry.Build(cfg, a.db, a, a, a, a.onAdded, a.onRemoved, a.ScheduleWikiTag,
 		a.ScheduleWikiReprocess, a.ScheduleWikiCleanup, a.ScheduleSnapshotRebuild, a.ScheduleRetitles,
-		a.ScheduleDiscoveredChildren, a, a, a, a, a, a, a.hub, a.log)
+		a.ScheduleDiscoveredChildren, a, a, a, a, a, a, a, a.hub, a.log)
 }
 
 // uiURL is the address of this instance's UI. What both shells do with it is the only difference
@@ -1698,6 +1704,9 @@ type runJob struct {
 	namespace entities.VocabularyNamespace
 	// rebranch says the run re-derives the TOPIC labels of the claims instead of curating a vocabulary.
 	rebranch bool
+	// automation is the provenance of a scheduled question: the rule, its name and the absolute
+	// window the run covers. Nil for a person-asked question.
+	automation *automationJob
 	// coarsen says the run files the vocabulary's long tail onto its SHELF instead of merging
 	// synonyms: the same run, the opposite direction. budget is how long the pass may hold the gate
 	// before it hands it back; zero means the run's own ceiling is the only bound.
@@ -3745,8 +3754,24 @@ func (a *App) runOne(job runJob) {
 		a.topUpSummaries()
 	case entities.RunQuery:
 		a.publish("run", map[string]any{"run_id": run, "op": string(job.op), "step": string(job.step), "status": "running"})
+		if job.automation != nil {
+			// The outcome belongs to the rule, not only to the run row: a failure must be visible on
+			// the manager and retried at the next occurrence, and a success moves the window.
+			defer func() { a.finishAutomation(job.automation.Slug, status, failure, job.automation.To) }()
+		}
 		a.enterAsk()
-		res, err := a.deps().Query.AskScoped(ctx, job.runID, job.question, job.hash)
+		var (
+			res usecases.QueryResult
+			err error
+		)
+		if job.automation != nil {
+			res, err = a.deps().Query.AskAutomated(ctx, job.runID, job.question, job.hash, usecases.AutomatedAsk{
+				Slug: job.automation.Slug, Name: job.automation.Name,
+				From: job.automation.From, To: job.automation.To,
+			})
+		} else {
+			res, err = a.deps().Query.AskScoped(ctx, job.runID, job.question, job.hash)
+		}
 		a.leaveAsk()
 		if err != nil {
 			status = "failed"
@@ -4916,6 +4941,9 @@ func (a *App) startupRepair(ctx context.Context) error {
 	} else if n > 0 {
 		a.log.Info("startup: closed runs a previous process left running", "runs", n)
 	}
+	// A rule whose attempt was in flight when the process stopped must not claim a run that no longer
+	// exists (ADR 0016).
+	a.abortRunningAutomations(ctx)
 
 	// The search index is part of the index this pass repairs. It is installed here, not in New: the
 	// server is already up, writes are refused, and the reader sees "search index" instead of a dead

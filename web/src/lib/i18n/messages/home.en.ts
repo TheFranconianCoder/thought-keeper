@@ -17,6 +17,8 @@ export const homeEn: Record<string, string> = {
   'home.needsFindings.many': '{count} findings',
   'home.needsUnclustered.one': '{count} claim without a cluster',
   'home.needsUnclustered.many': '{count} claims without a cluster',
+  'home.needsAutomation.one': 'scheduled question "{name}" failed',
+  'home.needsAutomation.many': '{count} scheduled questions failed, including "{name}"',
 
   // The activity statistic: the batch the Sources list has not been opened on yet. The Start lens
   // marks from the same watermark as the rows, so the summary and the marks always agree.
@@ -28,6 +30,10 @@ export const homeEn: Record<string, string> = {
   'home.changedSources.many': '{count} updated sources',
   'home.moreSources': '+{count} more',
   'home.openSources': 'Open Sources',
+  'home.unseenAsks': 'Unseen in Ask',
+  'home.openAsks': 'Open Ask',
+  'home.newAnswers.one': '{count} new answer',
+  'home.newAnswers.many': '{count} new answers',
   'home.emptySourcesTitle': 'No sources yet',
   'home.emptySourcesText':
     'Add a Markdown file, a PDF, an EPUB, plain text or a link — or ask a question; the vault can answer that it is still empty.',

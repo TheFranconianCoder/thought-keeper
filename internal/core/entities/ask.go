@@ -19,7 +19,20 @@ type Ask struct {
 	Tags []string
 	// Source is the hash of the one source the question was scoped to, or empty for a vault-wide
 	// answer. A scoped answer may only cite that source and its claims.
-	Source    string
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	Source string
+	// Automation is the provenance of a scheduled answer, or nil for a person-asked question. The
+	// rule's NAME is resolved at read time and never stored: a renamed rule is named by its current
+	// name, and a deleted rule falls back to the slug.
+	Automation *AskAutomation
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
+}
+
+// AskAutomation names the rule that produced a scheduled answer and the absolute window it covered.
+// The window is recorded on the answer so a reader can always tell which batch it describes
+// (ADR 0017).
+type AskAutomation struct {
+	Slug string
+	From time.Time
+	To   time.Time
 }

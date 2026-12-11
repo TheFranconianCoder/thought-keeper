@@ -43,8 +43,12 @@ type Deps struct {
 	Interests    handlers.InterestHandler
 	Search       handlers.SearchHandler
 	Asks         handlers.AskHandler
-	// Reader is the shared "new" watermark: a client that becomes active acknowledges the batch for
-	// every client. It publishes its own SSE frame, so the other windows clear their marks at once.
+	// Automations is the reader's standing-question manager. Its writes publish their own frame, so
+	// the route is exempt from the coarse publish net.
+	Automations handlers.AutomationHandler
+	// Reader is the shared reader state: one seen instant per batch. Opening the Sources list settles
+	// the source batch, opening the Ask list the answer batch, and both for every client. It
+	// publishes its own SSE frame, so the other windows clear their marks at once.
 	Reader handlers.ReaderHandler
 	// Commands is the assistant: one utterance in, one address out. It publishes its own SSE frame,
 	// so a client that did not send the request still follows it.
@@ -241,8 +245,18 @@ func New(deps Deps, web http.Handler) http.Handler {
 		r.Get("/runs/{id}", deps.Atoms.GetRun)
 
 		r.Get("/asks", deps.Asks.List)
+		// The unseen answer batch: static, so it is registered before the {id} route.
+		r.Get("/asks/unseen", deps.Asks.Unseen)
 		r.Get("/asks/{id}", deps.Asks.GetOne)
 		r.Delete("/asks/{id}", deps.Asks.DeleteOne)
+
+		// The reader's standing questions. The definition is a record write, not a pipeline step, so
+		// it takes no gate; "run now" queues an ordinary Ask.
+		r.Get("/automations", deps.Automations.List)
+		r.Post("/automations", deps.Automations.Post)
+		r.Put("/automations/{slug}", deps.Automations.Put)
+		r.Delete("/automations/{slug}", deps.Automations.Delete)
+		r.Post("/automations/{slug}/run", deps.Automations.RunNow)
 
 		// The assistant. A command is a read of the vault that ANSWERS with a UI state: it resolves,
 		// records and publishes, and never writes to the vault itself.
@@ -251,9 +265,10 @@ func New(deps Deps, web http.Handler) http.Handler {
 		r.Get("/commands/{id}", deps.Commands.GetOne)
 		r.Delete("/commands/{id}", deps.Commands.DeleteOne)
 
-		// The reader's shared "new" watermark. A client acknowledges the batch when it becomes
-		// active on Start or Sources; the record is app state, not a pipeline write, so it takes no
-		// gate. The repair guard still applies: the watermark reads the index's newest arrival.
+		// The reader's shared seen instants, one per batch. Opening the Sources list settles
+		// `sources_seen_at`, opening the Ask list `asks_seen_at`; the record is app state, not a
+		// pipeline write, so it takes no gate. The repair guard still applies: both instants move to
+		// the index's newest arrival or answer.
 		r.Get("/reader", deps.Reader.Get)
 		r.Post("/reader/active", deps.Reader.Activate)
 

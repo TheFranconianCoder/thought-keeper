@@ -25,7 +25,7 @@ func HTTPStatus(err error) int {
 	case "conflict", "locked", "dependent_source":
 		return http.StatusConflict
 	case "invalid_id", "invalid_hash", "invalid_url", "invalid_tags", "unsupported_source",
-		"invalid_body", "unknown_action":
+		"invalid_body", "invalid_automation", "unknown_action":
 		return http.StatusBadRequest
 	case "unparsed":
 		// 422: the request was understood as a request, just not as anything this app can do. It is

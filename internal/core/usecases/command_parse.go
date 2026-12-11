@@ -26,6 +26,10 @@ type ParsedCommand struct {
 	// PendingRef names a reference the request points at but that is not available ("this claim"
 	// with no claim open). It is a refusal with a reason, not a silent misreading.
 	PendingRef string
+	// WholeList marks a source request that named an activity without a time window. The activity
+	// cannot narrow anything, so the reading asks for the unfiltered source list; it is the one
+	// exception to the "narrows nothing" invariant.
+	WholeList bool
 }
 
 // ErrUnparsed is what an utterance that names no lens and no criterion becomes. It is never turned

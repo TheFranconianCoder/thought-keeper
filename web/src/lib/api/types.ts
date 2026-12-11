@@ -249,17 +249,19 @@ export interface QueueCounts {
   interests?: InterestShare[];
 }
 
-/** ReaderState is the vault's one seen watermark: the batch of sources the reader has not opened the
- *  Sources list on yet. One value per vault, never per client; empty means the vault has not been
- *  acknowledged. */
+/** ReaderState is the vault's shared reader state: one instant per batch. `sources_seen_at` bounds
+ *  the sources that arrived or changed (the Sources list settles it) and `asks_seen_at` the finished
+ *  answers (the Ask list settles it). One record per vault, never per client; an absent instant means
+ *  that batch has not been acknowledged yet. */
 export interface ReaderState {
   sources_seen_at?: string;
+  asks_seen_at?: string;
 }
 
 /** ReaderActivation is the answer to a client that became active on a lens. `scope` echoes the lens;
  *  `since` is the baseline it marks from (absent on the vault's first acknowledgment, when nothing is
- *  new); `seen_at` is the watermark after the call. Opening the list moves it; the front door answers
- *  it unchanged, because it only summarizes the batch the list still marks. */
+ *  new); `seen_at` is that batch's instant after the call. Opening a list moves its own instant; the
+ *  front door answers it unchanged, because it only summarizes the batches the lists still mark. */
 export interface ReaderActivation {
   scope: ReaderScope;
   since?: string;
@@ -267,9 +269,10 @@ export interface ReaderActivation {
   first?: boolean;
 }
 
-/** ReaderScope names the lens a client became active on. Only the Sources list acknowledges the
- *  batch; Start is a summary of it. */
-export type ReaderScope = 'start' | 'sources';
+/** ReaderScope names the lens a client became active on. Each list settles its own batch: `sources`
+ *  advances `sources_seen_at` and `asks` advances `asks_seen_at`; `start` is a summary that settles
+ *  nothing. */
+export type ReaderScope = 'start' | 'sources' | 'asks';
 
 /** SourceLink is one URL a document links to that already IS a source: the vault's own page for it. */
 export interface SourceLink {
@@ -512,8 +515,26 @@ export interface AskSummary {
   tags?: string[];
   /** The hash of the one source this question was scoped to; absent for a vault-wide answer. */
   source?: string;
+  /** The provenance of a scheduled answer: the rule, its current name and the covered window. */
+  automation?: AskAutomation;
   created_at: string;
   updated_at: string;
+}
+
+/** AskAutomation is the provenance of a scheduled answer. */
+export interface AskAutomation {
+  slug: string;
+  /** The rule's current name, or its slug when the rule is gone. */
+  name: string;
+  from?: string;
+  to?: string;
+}
+
+/** AskUnseen is the batch the Ask list has not been opened on. */
+export interface AskUnseen {
+  count: number;
+  asks: AskSummary[];
+  oldest_at?: string;
 }
 
 export interface SavedAsk extends AskSummary {
@@ -737,6 +758,57 @@ export interface RawResponse {
   contentType: string;
 }
 
+// ── Automations ───────────────────────────────────────────────────────────
+
+/** AutomationSchedule is a rule's cadence: a wall clock and the fields its kind needs. */
+export interface AutomationSchedule {
+  kind: 'daily' | 'weekly' | 'monthly' | string;
+  /** HH:MM in the rule's zone. */
+  time: string;
+  /** 0=Sunday..6=Saturday for a weekly rule. */
+  weekday?: number;
+  /** 1..31 for a monthly rule; a longer day clamps to the month's end. */
+  day?: number;
+}
+
+/** Automation is one standing question: its definition, its run state and its next run. */
+export interface Automation {
+  slug: string;
+  name: string;
+  question: string;
+  /** The hash of the one source the answer may read, or absent for the whole vault. */
+  source?: string;
+  schedule: AutomationSchedule;
+  /** The IANA zone the wall clock lives in. */
+  zone: string;
+  enabled: boolean;
+  created?: string;
+  updated?: string;
+  next_run_at?: string;
+  running?: boolean;
+  last_due_at?: string;
+  last_run_at?: string;
+  last_run_id?: string;
+  last_status?: 'running' | 'succeeded' | 'failed' | 'aborted' | string;
+  last_error?: string;
+  last_ok_at?: string;
+}
+
+export interface AutomationList {
+  automations: Automation[];
+  count: number;
+}
+
+/** AutomationRequest is the definition a save sends. The run block is never part of it. */
+export interface AutomationRequest {
+  name: string;
+  question: string;
+  source?: string;
+  schedule: AutomationSchedule;
+  zone: string;
+  enabled?: boolean;
+}
+
 // ── Events ────────────────────────────────────────────────────────────────
 
 export type EventType =
@@ -751,6 +823,7 @@ export type EventType =
   | 'log'
   | 'vocabulary'
   | 'command'
+  | 'automation'
   | 'reader';
 
 export interface StreamFrame {

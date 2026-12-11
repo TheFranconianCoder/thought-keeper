@@ -167,6 +167,21 @@ are.
    agent's and the queue is about reading. Whether "keep this claim" deserves a mark of its own (and
    where it would live) is open.
 
+## Automations (open work)
+
+1. **Automated answers have no retention policy.** A rule keeps producing `asks/<run-id>.md` files
+   forever, and nothing prunes them; unlike the assistant's `commands/`, an Ask is a record the
+   reader may still want. A retention rule (e.g. "keep the last N automated answers per rule") would
+   need a record field naming the rule and a cleanup pass; for now the growth is intentional and the
+   ask is kept like every other answer.
+2. **A failed rule has no explicit retry button.** "Run now" re-serves the occurrence, and the next
+   scheduled occurrence covers the failed gap; whether the manager needs a "retry the failed window"
+   action of its own is open.
+3. **The zone is fixed at creation.** The editor shows the rule's zone but the browser does not offer
+   a picker beyond the stored value; a reader who moves to another time zone must edit the zone by
+   hand to keep "18:00" meaning their local evening.
+
+
 ## Listings (open work)
 
 1. **A declined card comes back.** A blog index declares more than articles: a pinned event, a promo

@@ -94,8 +94,11 @@ type VaultConfig struct {
 	// Interests holds the reader's standing rules: one Markdown file per interest. They are a
 	// record like the vocabulary — a decision the index cannot rebuild — so they travel with the
 	// vault and are never pruned.
-	Interests string    `yaml:"interests"`
-	Git       GitConfig `yaml:"git"`
+	Interests string `yaml:"interests"`
+	// Automations holds the reader's standing questions: one Markdown record per rule. Like an
+	// interest it is a record the index cannot rebuild, so it travels with the vault.
+	Automations string    `yaml:"automations"`
+	Git         GitConfig `yaml:"git"`
 }
 
 type GitConfig struct {
@@ -925,6 +928,16 @@ func (c Config) InterestsDir() string {
 	dir := strings.TrimSpace(c.Vault.Interests)
 	if dir == "" {
 		dir = "interests"
+	}
+	return filepath.Join(c.VaultRoot(), dir)
+}
+
+// AutomationsDir returns the absolute automations directory: one Markdown record per standing
+// question.
+func (c Config) AutomationsDir() string {
+	dir := strings.TrimSpace(c.Vault.Automations)
+	if dir == "" {
+		dir = "automations"
 	}
 	return filepath.Join(c.VaultRoot(), dir)
 }

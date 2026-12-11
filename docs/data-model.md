@@ -20,7 +20,8 @@ true.
 | `StepStatus` | One step's state for one source, persisted in the source's `.meta`. |
 | `Vocabulary` | A namespace's canonical names and what they absorbed. Three namespaces: `topics`, `wiki-tags` and `source-tags`. |
 | `Interest` | One standing rule: `slug` (identity), `name`, `terms`, `exclude`, `kinds`, `enabled`, `rejected` (source hashes), `created`, `updated`. A FILE record (`interests/<slug>.md`), not an index entity; its matches are computed on demand. |
-| `ReaderState` | The **seen watermark**: the batch of sources the reader has not opened the Sources list on yet. A source is **new** on Sources when its `imported_at` is later than it, and **updated** when its `url_changed_at` is; the Start statistic counts the same batch, so the summary and the marks can never disagree. Only opening the list moves it — a Start visit settles nothing. A FILE record (`.thought-keeper/reader/seen.md`), one per vault, never per client, with **no index table** — `reindex` leaves it alone. |
+| `Automation` | One standing question: `slug` (identity), `name`, `question`, optional `source` scope, `schedule` (`kind`, `time`, `weekday`, `day`), `zone`, `enabled`, `created`, `updated`, and the scheduler's run block (`last_due_at`, `last_run_at`, `last_run_id`, `last_status`, `last_error`, `last_ok_at`). A FILE record (`automations/<slug>.md`), not an index entity; occurrences and the window are pure arithmetic over it. |
+| `ReaderState` | The **seen watermarks**: ONE instant per batch. `sources_seen_at` bounds the source batch (arrivals and content changes); `asks_seen_at` bounds the answer batch (finished answers). Only the matching list moves its instant; Start only summarizes. A FILE record (`.thought-keeper/reader/seen.md`), one per vault, never per client, with **no index table** — `reindex` leaves it alone. |
 | `Run` | One run: `op` (`pipeline` \| `query` \| `lint` \| `vocabulary` \| `tag` \| `summary`), `step` (capture/outline/distill/cluster), model, tokens, status, and the question for a query. |
 | `StepRecord` | One tool call of a run: `tool`, argument/result digests, error flag, duration. |
 | `Command` | One assistant request: `id`, `text`, `lens`, `criteria`, `items` (the materialized set, in order), `total`/`vault`/`scanned`, `url`, `generated`, `created`. A FILE record (`commands/<id>.md`), short-lived, with **no index table** — the directory is read directly, like `asks/`, and `reindex` leaves it alone. |
@@ -123,6 +124,10 @@ Notes that matter:
 - **There is no interest table.** A rule is a file (`interests/<slug>.md`) and its matches are a
   pure function of the source's claims, topics, title and labels read at the moment somebody asks —
   so an edit never leaves a stale membership behind, and a reindex has nothing to rebuild.
+- **There is no automation table.** A rule is a file (`automations/<slug>.md`); its occurrences and
+  the window it covers are computed from the rule's `schedule`, `zone` and run block. The answers it
+  produces are ordinary `asks/` records whose `automation` block names the slug and the absolute
+  `from`/`to` window; the rule's name is resolved at read time and never stored.
 - **`runs` is append-only audit.** `op` names the class of work, `step` names which of the four steps
   a pipeline run executed. `tag` is a wiki-page tagging run, `summary` a source's overview run.
   Nothing rebuilds it.
@@ -160,7 +165,7 @@ index keeps **one** connection — every connection to `:memory:` is a separate 
   `read_later_via` matching a slug
 - `interest_match(source, rule)` = the lexical evaluation of `interests.ForSource` + `Evaluate`;
   never stored, never a tag
-- **new** = a source whose `imported_at` is later than the seen watermark; **updated** = a source
+- **new** = a source whose `imported_at` is later than the sources watermark; **updated** = a source
   whose `url_changed_at` is later (and that did not also just arrive). The watermark is one file
   record that only the Sources visit advances, to the newest activity — the change time when there is
   one, otherwise the arrival; the Start statistic counts the same two windows, so the summary and the

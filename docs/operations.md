@@ -46,7 +46,7 @@ sync when a knob changes. Sections:
 | --- | --- |
 | `app` | `tray`, `autostart`, `smart_open`, `memory_limit_mb` (soft heap ceiling, 0 = none) |
 | `server` | `addr` (loopback, fixed or `:0`) |
-| `vault` | root, sources, inbox, atoms, wiki, clusters, asks, vocabulary, interests, trash, `git.ignore_derived` |
+| `vault` | root, sources, inbox, atoms, wiki, clusters, asks, automations, vocabulary, interests, trash, `git.ignore_derived` |
 | `index` | `path` (vault-root-relative), `favicons` |
 | `openai` | base URL, key, per-phase base URL/key (`base_url_compile`, `api_key_compile`, `base_url_reason`, `api_key_reason`), `model_compile`, `model_reason`, reasoning efforts, retries, timeout, headers |
 | `pipeline` | auto, auto_distill, debounce, run/cluster timeouts, parts per run, parallel parts/runs/queries, auto_continue, reconcile interval/batch |
@@ -497,6 +497,6 @@ A claim body that quotes bracket syntax is written as inline code by the distill
 of a source is the URL's hash by construction — there is nothing left to migrate.
 
 **Backup.** The real backup is the vault: `sources/` + `atoms/` + `wiki/` + `clusters/` +
-`interests/` + `vault.yaml` (or git history). The index is rebuildable, so it does not need a
-backup. For a live copy, use SQLite's
+`interests/` + `automations/` + `vault.yaml` (or git history). The index is rebuildable, so it does
+not need a backup. For a live copy, use SQLite's
 `VACUUM INTO` rather than copying `index.db` while the app runs.

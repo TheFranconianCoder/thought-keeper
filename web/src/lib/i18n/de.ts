@@ -10,6 +10,7 @@ import { statusDe } from './messages/status.de';
 import { attentionDe } from './messages/attention.de';
 import { assistantDe } from './messages/assistant.de';
 import { interestsDe } from './messages/interests.de';
+import { automationsDe } from './messages/automations.de';
 import { configDe } from './messages/config.de';
 
 /** The German catalog. A missing key falls back to English, never to the key itself. */
@@ -26,5 +27,6 @@ export const de: Record<string, string> = {
   ...attentionDe,
   ...assistantDe,
   ...interestsDe,
+  ...automationsDe,
   ...configDe,
 };

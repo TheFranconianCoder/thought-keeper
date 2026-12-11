@@ -151,3 +151,56 @@ func TestStoreRefusesAnEmptyWrite(t *testing.T) {
 		t.Fatal("write of an empty instant succeeded")
 	}
 }
+
+// TestAsksBatchIsIndependentOfSources: a record that carries only the source instant reads the
+// answer batch as zero — there is no legacy seeding for a batch that never existed.
+func TestAsksBatchIsIndependentOfSources(t *testing.T) {
+	store := New(filepath.Join(t.TempDir(), "reader"))
+	sources := time.Date(2026, 11, 8, 9, 0, 0, 0, time.UTC)
+	writeRecord(t, store, "sources_seen_at: "+sources.Format(time.RFC3339Nano)+"\n")
+	got, err := store.Read(context.Background())
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if !got.AsksSeenAt.IsZero() {
+		t.Fatalf("asks = %v, want zero", got.AsksSeenAt)
+	}
+}
+
+// TestAsksWriteLeavesTheSourceBatchAlone: one instant per batch, one writer per instant.
+func TestAsksWriteLeavesTheSourceBatchAlone(t *testing.T) {
+	store := New(filepath.Join(t.TempDir(), "reader"))
+	sources := time.Date(2026, 11, 8, 9, 0, 0, 0, time.UTC)
+	if err := store.WriteSeen(context.Background(), sources); err != nil {
+		t.Fatalf("write sources: %v", err)
+	}
+	asks := time.Date(2026, 11, 9, 10, 0, 0, 0, time.UTC)
+	if err := store.WriteAsksSeen(context.Background(), asks); err != nil {
+		t.Fatalf("write asks: %v", err)
+	}
+	got, err := store.Read(context.Background())
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if !got.SourcesSeenAt.Equal(sources) {
+		t.Fatalf("sources = %v, want %v", got.SourcesSeenAt, sources)
+	}
+	if !got.AsksSeenAt.Equal(asks) {
+		t.Fatalf("asks = %v, want %v", got.AsksSeenAt, asks)
+	}
+	if !stored(t, store, "asks_seen_at") {
+		t.Fatal("the record does not carry the answer watermark")
+	}
+
+	// A later source acknowledgment keeps the answer instant too.
+	if err := store.WriteSeen(context.Background(), sources.Add(time.Hour)); err != nil {
+		t.Fatalf("write sources again: %v", err)
+	}
+	got, err = store.Read(context.Background())
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if !got.AsksSeenAt.Equal(asks) {
+		t.Fatalf("asks after a source write = %v, want %v", got.AsksSeenAt, asks)
+	}
+}

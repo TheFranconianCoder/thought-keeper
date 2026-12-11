@@ -18,6 +18,9 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	// The IANA zones a scheduled question names must resolve on every build: a Windows binary or a
+	// bare container has no host zoneinfo, and the vault's wall clock would not be portable.
+	_ "time/tzdata"
 
 	"github.com/oklog/ulid/v2"
 

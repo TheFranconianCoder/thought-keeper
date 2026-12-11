@@ -517,6 +517,15 @@ carry the reason (`link failed · …`). A light that disagrees with its own num
   takes a fresh turn. The pump never blocks on the turn: it claims the sources already taken in and
   asks for another pass when the turn is free.
 - **A user-initiated run goes first**, on its own queue. Queueing never blocks.
+- **A scheduled question is an Ask, not a step.** A 30-second look reads `automations/`, and for
+  every enabled rule whose latest occurrence is later than `max(created, last_run_at)` it enqueues an
+  ordinary query run on the query queue. The occurrence is settled when the run is ENQUEUED, whatever
+  the outcome, so a failure is reported once and retried at the next occurrence; a full queue leaves
+  the occurrence owed for the next look. It takes no pipeline gate and is never held by
+  `openai.blocked_windows` — Ask is an interactive read. The run carries an absolute window (`from`
+  is the end of the last successful run, otherwise one period back; `to` is now), which the prompt
+  binds `list_sources` to, and the saved answer records it. A `running` status a crash left behind is
+  rewritten `aborted` at startup, so the next run covers the lost gap (ADR 0016, ADR 0017).
 - **The derivation keeps its model windows.** `openai.blocked_windows` names UTC ranges
   (`HH:MM-HH:MM`, start inclusive; a range whose start is later than its end wraps midnight) in
   which no derivation may call the model: the outline's naming, distill, the summary, the source and

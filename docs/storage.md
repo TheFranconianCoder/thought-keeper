@@ -38,6 +38,7 @@ greppable, worth versioning and backing up. The app never treats a directory as 
 │   ├── wiki-tags.md
 │   └── source-tags.md
 ├── interests/                  # the reader's standing rules: <slug>.md (records)
+├── automations/                # the reader's standing questions: <slug>.md (records)
 ├── asks/                       # saved Ask conversations: <run-id>.md
 ├── .thought-keeper/            # app state, hidden: favicons/ (derived), reader/seen.md (a record)
 ├── .trash/                     # deletions (trash, not delete)
@@ -566,6 +567,10 @@ question: What does this chapter say about caching?
 tags:
   - caching
 source: 7f3a1c0000000000000000000000000000000000000000000000000000000000
+automation:
+  slug: morning-digest
+  from: 2026-10-21T09:00:00Z
+  to: 2026-10-22T09:00:00Z
 created: 2026-10-22T09:00:00Z
 updated: 2026-10-22T09:00:00Z
 ---
@@ -579,6 +584,7 @@ Caching is safe only when the key covers every input.
 | `question` | human | the question as asked |
 | `tags` | agent | automatic labels derived from the cited topics/sources |
 | `source` | service | the hash of the ONE source the question was scoped to; omitted for a vault-wide answer |
+| `automation` | service | the provenance of a SCHEDULED answer: the rule's `slug` and the absolute `from`/`to` window the run covered. The rule's name is resolved at read time and never stored, so a rename shows the current name and a deleted rule falls back to the slug |
 | `created` / `updated` | service | server clock |
 
 - **The answer body is ordinary Markdown.** The model's `[[claim:…]]` / `[[source:…]]` form is
@@ -680,10 +686,10 @@ items:
 - **No index table.** Like `asks/`, the directory is read directly: the history is small by design.
   `reindex` does not touch it.
 
-## 11. Reader marks, interests and the seen watermark
+## 11. Reader marks, interests, automations and the seen watermarks
 
 The reader's own state is deliberately small: two marks on a source, one mark on a page, one file
-per standing rule and one seen watermark. None of it is a tag, a topic or a claim.
+per standing rule and one instant per seen batch. None of it is a tag, a topic or a claim.
 
 ### The marks
 
@@ -703,38 +709,45 @@ about the marks is derived.
 
 ### `.thought-keeper/reader/seen.md`
 
-One file per vault holds the **seen watermark**: the batch of sources whose list the reader has not
-opened yet. A source is **new** on Sources when its `imported_at` is later than it, and **updated**
+One file per vault holds the **seen watermarks**: ONE instant per batch. `sources_seen_at` is the
+source batch (the arrivals and content changes the Sources list has not been opened on yet);
+`asks_seen_at` is the answer batch (the finished answers the Ask list has not been opened on yet).
+A source is **new** on Sources when its `imported_at` is later than `sources_seen_at`, and **updated**
 when its recorded content change (`url_changed_at`) is later (unless it also just arrived: the
-stronger **new** mark wins). The Start statistic counts the same batch.
+stronger **new** mark wins). An answer is **unseen** when its stored creation is later than
+`asks_seen_at`, whether a person or an automation asked it. The Start statistic counts both batches.
 
 ```markdown
 ---
 sources_seen_at: 2026-11-07T09:30:00.456Z
+asks_seen_at: 2026-11-07T09:30:00Z
 ---
 ```
 
-- **The list settles, the front door summarizes.** Only a **Sources** visit writes the file, and it
-  lands on the newest ACTIVITY — the same instant the Sources list orders by (the change time when
-  there is one, otherwise the arrival). Opening **Start** writes nothing, so its statistic always
-  describes exactly the batch the list still marks, and the two can never disagree. A vault's first
-  acknowledgment initializes the watermark to "now" (a fresh vault marks nothing, it does not flag
-  the whole corpus).
-- **One record, not one per client.** Whichever client opens the list acknowledges the batch for
-  every client; no client id, token or per-device file exists. That is what keeps a source the phone
-  has seen from being new on the desktop.
-- **It only moves forward**, and only when something happened later: an arrival, or a page whose
-  readable content materially changed. An acknowledgment with nothing later writes nothing and
-  announces nothing.
+- **The list settles, the front door summarizes.** Only a **Sources** visit writes
+  `sources_seen_at`, and only an **Ask** visit writes `asks_seen_at`. The source instant lands on the
+  newest ACTIVITY (the same instant the Sources list orders by); the answer instant lands on the
+  newest STORED CREATION (RFC3339 seconds). Opening **Start** writes nothing. A vault's first
+  acknowledgment of a batch initializes THAT batch to "now" (a fresh vault marks nothing, it does not
+  flag the whole corpus).
+- **One record, not one per client.** Whichever client opens a list acknowledges that batch for
+  every client; no client id, token or per-device file exists.
+- **Each watermark only moves forward**, and only when something happened later: an arrival, a page
+  whose readable content materially changed, or a newly finished answer. An acknowledgment with
+  nothing later writes nothing and announces nothing.
+- **The batches never borrow each other's instant.** A Sources acknowledgment leaves `asks_seen_at`
+  alone and an Ask acknowledgment leaves `sources_seen_at` alone (ADR 0018).
 - **Older records are read, not kept.** A record answers with `sources_seen_at`, else with the single
-  legacy `seen_at`; a retired `start_seen_at` line is ignored, and the next write stores
-  `sources_seen_at` alone.
+  legacy `seen_at` (which seeds the SOURCE batch only); a retired `start_seen_at` line is ignored.
+  `asks_seen_at` has no legacy seed: the answer batch never existed in an older record, so it reads
+  as zero until its first acknowledgment.
 - **It is app state, not knowledge.** The file is hidden with `.thought-keeper/` and git-ignored
-  (it changes only when a visit moves a scope); `reindex`, `rebuild-trees`, `reconcile` and
+  (it changes only when a visit moves a batch); `reindex`, `rebuild-trees`, `reconcile` and
   `cleanup` leave it alone. Losing it is harmless: the next first acknowledgment starts a clean
-  baseline, and only the statistic and the marks are gone.
-- **No index table.** The reader endpoints read the file directly; the comparison uses the instants
-  the index already stores (`imported_at`, `url_changed_at`).
+  baseline, and only the statistics and the marks are gone.
+- **No index table.** The reader endpoints read the file directly; the source comparison uses the
+  instants the index already stores (`imported_at`, `url_changed_at`), and the answer comparison
+  reads the newest stored creation from `asks/`.
 
 ### `interests/<slug>.md`
 
@@ -775,3 +788,57 @@ updated: 2026-10-31T10:12:00Z
 - **Nothing is written into the source.** A match is not a tag: the queue entry names the slug, and
   the evidence is computed on demand from the claims the vault already has. `reindex` does not touch
   the file; the index has no interest table at all.
+
+### `automations/<slug>.md`
+
+One Markdown file per standing question, YAML frontmatter only. It is a vault record, not an index
+row; `reindex` never touches it (ADR 0016).
+
+```markdown
+---
+kind: automation
+slug: morning-digest
+name: Morning digest
+question: What is new in the claims?
+source: 7f3a1c0000000000000000000000000000000000000000000000000000000000
+schedule:
+  kind: daily
+  time: "18:00"
+zone: Europe/Berlin
+enabled: true
+created: 2026-12-01T08:00:00Z
+updated: 2026-12-01T08:00:00Z
+last_due_at: 2026-12-11T18:00:00Z
+last_run_at: 2026-12-11T18:00:05Z
+last_run_id: 01JG0000000000000000000000
+last_status: succeeded
+last_ok_at: 2026-12-11T18:01:00Z
+---
+```
+
+| Key | Owner | Meaning |
+| --- | --- | --- |
+| `kind` | service | always `automation` |
+| `slug` | service | the identity, derived from the name once and never moved |
+| `name` | editor | the rule's label (at most 80 characters) |
+| `question` | editor | the question the run asks, as prose |
+| `source` | editor | an optional SHA-256 hash that scopes the answer to one source |
+| `schedule` | editor | `{kind: daily|weekly|monthly, time: HH:MM, weekday: 0..6, day: 1..31}` |
+| `zone` | editor | the IANA zone the wall clock lives in |
+| `enabled` | editor | a paused rule keeps its answers and starts no runs |
+| `created` / `updated` | service | server clock |
+| `last_due_at` | scheduler | the occurrence this attempt served |
+| `last_run_at` | scheduler | when the attempt was enqueued (it settles the occurrence whatever the outcome) |
+| `last_run_id` | scheduler | the query run row |
+| `last_status` | scheduler | `running`, `succeeded`, `failed` or `aborted` |
+| `last_error` | scheduler | the reason of the last failure |
+| `last_ok_at` | scheduler | the end of the last successful run: the next window's baseline |
+
+- **Two owners, one file.** The editor owns the definition; the scheduler owns the run block. Both
+  writes are read-modify-write under the slug's lock, so neither loses the other.
+- **The schedule is a wall clock.** Occurrences are built in `zone` with `time.Date`, so a DST change
+  moves the instant but never the hour. A monthly day past the month's length runs on the last day.
+- **A missed occurrence is served once.** The owed check compares the latest occurrence at or before
+  now with `max(created, last_run_at)`. A week of downtime produces one run.
+- **Deleting the rule keeps every answer.** An answer stores the slug; a deleted rule falls back to
+  the slug in the UI, and its answer remains readable.

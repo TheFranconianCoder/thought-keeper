@@ -69,7 +69,10 @@ counts the batch, the chip names the feed, sitemap or listing that owns it), and
 when both counts are zero, with a way into the Sources list beside it. The counts are information; a
 chip opens its source and the call to action opens the list, whose rows wear the marks for that
 batch. The front door **summarizes** the batch and settles nothing: only opening the list
-acknowledges it, so the statistic and the marks can never disagree. Never a session-restore card and
+acknowledges it, so the statistic and the marks can never disagree. Then an **unseen in Ask**
+statistic — how many finished answers appeared since the Ask list was last opened, with a few
+question chips (a scheduled answer names its rule) and the age of the oldest; it is absent when zero
+and settles nothing either. Never a session-restore card and
 never the newest-claims wall. A **wiki
 page** is user-authored Markdown with tags; saving it writes a source representation and runs the
 document pipeline from capture. The app also tags a page and a source
@@ -83,7 +86,11 @@ have their own languages (`language.ui`, `language.claims`, `language.summary`; 
 to English).
 **Ask** puts a question in flight directly in the saved-query list, with its status, and runs
 questions in parallel, so the reader never waits on a spinner to ask the next one; a saved query's
-row carries the same actions as a source row (open, ask again, delete). A question can bound arrivals,
+row carries the same actions as a source row (open, ask again, delete). A finished answer is
+**unseen** until the Ask list is opened, and a **scheduled question** — an automation in
+`automations/` — produces an ordinary saved Ask whose head names the rule and the absolute window it
+covered; the composer offers **Schedule this question**, and the manager is an overlay of Ask. A
+question can bound arrivals,
 material changes, or both, and the Sources list reads the same window. A source that arrived in the
 window is new, never updated. A source page's **Ask**
 action scopes the composer to that one source — the reference sits under the input, and the answer
@@ -100,7 +107,7 @@ replacement, not an event. A change below the threshold keeps the stored bytes �
 node texts and the claims describe — so the drift accumulates against them, and a page that gains a
 sentence a week is re-derived once it has gained a paragraph. The source's record keeps the time of
 that change (`changed_at`, not the check time), and the Sources list marks the row **updated** when the
-change is newer than the seen watermark. The **body** decides an event: at least
+change is newer than the source watermark. The **body** decides an event: at least
 `max(capture.change_min_words, ⌈stored words × capture.change_min_percent / 100⌉)` word positions
 differing (a replaced word counts once) with an average length above
 `capture.change_min_word_length` (defaults 40 / 1 / 5); a ticking date, a view counter or a typo costs
@@ -119,14 +126,19 @@ oldest entry first), a list on Start and a banner on the list. **Interests** are
 `interests/`: a strong lexical match puts a NEW source into the queue, a weak one stays a suggestion
 in the source's rail. They are managed in an overlay, and their matches are computed on demand — no
 index table, no model, no second grouping. The **seen watermark** is the shared reader state: one
-record per vault with one instant, naming the batch the Sources list has not been opened on yet, so a
-source the phone has seen is not new on the desktop — no client id, no per-device file. Only opening
-the list advances it; a Start visit acknowledges nothing, which is why the front door always
-summarizes exactly the batch the list still marks. The watermark answers both that statistic and the
-rows: a source whose arrival or content change is newer than it is **new** or **updated**, unless it
-also just arrived (the stronger **new** mark wins). Opening a
-source drops that row's mark in that window, in memory: the reader answered for one row, and the
-watermark, the batch and every other client stay as they were.
+record per vault, holding **one instant per batch** — one for sources, one for answers. The **source
+batch** (`sources_seen_at`) names the arrivals and content changes the Sources list has not been
+opened on yet; the **answer batch** (`asks_seen_at`) names the finished answers the Ask list has not
+been opened on yet. Because each instant is shared, a source the phone has seen is not new on the
+desktop, and an answer read there is not new here — no client id, no per-device file. Only opening a
+batch's own list advances its instant: the Sources list settles the source batch, the Ask list
+settles the answer batch, and a Start visit acknowledges neither, which is why the front door always
+summarizes exactly the batches the lists still mark. Each watermark answers its lens's statistic and
+rows: a source whose arrival or content change is newer than `sources_seen_at` is **new** or
+**updated**, unless it also just arrived (the stronger **new** mark wins), and a finished answer
+whose creation is newer than `asks_seen_at` is **unseen**. A batch settles forward only and never
+borrows the other's instant. Opening one item drops that row's mark in that window, in memory: the
+reader answered for one row, and the watermark, the batch and every other client stay as they were.
 
 The app's own configuration is readable in the **Config overlay** (`?config=1`, the gear in the top
 bar): every knob with its origin (the machine's file, the vault's file, the environment or a
@@ -217,8 +229,9 @@ paths stay read-only.
 | **favorite** | The reader's star on a source or a wiki page: "this belongs to me". No lifecycle, no label, never a ranking signal. | the source record / the page frontmatter |
 | **read later** | The reader's queue of sources. Open until marked done; otherwise a filter of the Sources list, ordered oldest entry first. | the source record + `?readlater=1` |
 | **interest** | A standing rule the reader writes: terms that make a NEW source join the read-later queue. A strong match queues; a weak one is only a suggestion. | `interests/<slug>.md` |
-| **seen watermark** | The instant up to which the reader has read the vault's activity — an arrival or the last real content change of a page. ONE per vault, settled by opening the Sources list; the Start statistic summarizes the same batch and settles nothing. Shared by every client. A record, not a cache. The arrival itself (`imported_at`) is a record in `<hash>.meta` too, so rebuilding `index.db` after a restore does not mark every source as new (ADR 0014). | `.thought-keeper/reader/seen.md` |
-| **updated** | A source whose stored page content was **replaced** after the seen watermark (and that did not also just arrive). An event is the **body** moving: at least `max(capture.change_min_words, ⌈stored words × capture.change_min_percent / 100⌉)` word positions differing (a replaced word counts once) with an average length above `capture.change_min_word_length` (defaults 40 / 1 / 5), or the human refreshing that one source — never a **provisional** feed copy replaced by its page on the source's first fetch (ADR 0008), and never a **title** (a correction: the record and the snapshot's frontmatter are retitled and every outline reference shifts with the delta — no **updated** mark, no change record). Below the threshold the snapshot is KEPT, so the drift accumulates and a check that only saw a ticked counter, a typo or a reflow leaves no mark at all. The change time is a RECORD; the mark is a display rule in memory, like **new**. | the source's `<hash>.meta` + the Sources row |
+| **seen watermark** | The instant up to which the reader has read a batch of the vault's activity: `sources_seen_at` bounds arrivals and the last real content change of a page, `asks_seen_at` bounds finished answers. ONE instant per batch, settled by opening that batch's list (Sources or Ask); the Start statistic summarizes both and settles nothing. Shared by every client. A record, not a cache. The arrival itself (`imported_at`) is a record in `<hash>.meta` too, so rebuilding `index.db` after a restore does not mark every source as new (ADR 0014, ADR 0018). | `.thought-keeper/reader/seen.md` |
+| **automation** | A standing question: a vault record that starts an ordinary Ask at a wall-clock time (daily, weekly or monthly) in a stored IANA zone, keeps the answer as a saved Ask with its absolute window, and records its run state. It is not a pipeline step and not a lens; the manager is an overlay of Ask. | `automations/<slug>.md` |
+| **updated** | A source whose stored page content was **replaced** after the source watermark (and that did not also just arrive). An event is the **body** moving: at least `max(capture.change_min_words, ⌈stored words × capture.change_min_percent / 100⌉)` word positions differing (a replaced word counts once) with an average length above `capture.change_min_word_length` (defaults 40 / 1 / 5), or the human refreshing that one source — never a **provisional** feed copy replaced by its page on the source's first fetch (ADR 0008), and never a **title** (a correction: the record and the snapshot's frontmatter are retitled and every outline reference shifts with the delta — no **updated** mark, no change record). Below the threshold the snapshot is KEPT, so the drift accumulates and a check that only saw a ticked counter, a typo or a reflow leaves no mark at all. The change time is a RECORD; the mark is a display rule in memory, like **new**. | the source's `<hash>.meta` + the Sources row |
 | **change record** | What the last EVENT of a URL page did: the time, the title before and after, the word measurement, and a unified diff of the readable body. The reader's view is the **Changes** tab. | `sources/<ab>/<cd>/<hash>.changes.md` |
 | **reconcile / reindex / cleanup** | The repairs: check records against the vault; rebuild the index from the vault; prune dead cluster members. At start a cluster record whose membership rows disagree is repaired in place from the record, not by a full rebuild (ADR 0013). Reconcile and reindex are buttons in Status → Vault; cleanup settles every cluster pass by itself. | Status → Vault |
 
@@ -239,8 +252,9 @@ three are document steps (one source, per source) and never touch the associatio
 is the vault-level step and may only run while no document step runs — in both directions. **Ask is
 never gated**, and queries run **in parallel** (`pipeline.parallel_queries`): a question waiting for
 a slow model does not hold the next one. A step may only run when every earlier step is `ok` (or
-`skipped`, for a bookmark or a blocked URL), and a failure is a barrier. Details, state and
-scheduling: `docs/pipeline.md`.
+`skipped`, for a bookmark or a blocked URL), and a failure is a barrier. An **automation** is not a
+step: it queues an ordinary Ask at its wall-clock time, so it is never gated and never held by a model
+window. Details, state and scheduling: `docs/pipeline.md`.
 
 - **Capture** makes the source readable locally (bytes are already readable for Markdown/text/URL;
   a PDF gets its text layer or OCR, an EPUB's chapters are read out of the container) and leaves a
@@ -343,6 +357,7 @@ internal/core/entities    domain types
 internal/core/markdown    pure: titles, slugs, code quoting, topic/tag normalization
 internal/core/textmatch   pure: folding, word families and term matching (search + interests)
 internal/core/interests   pure: the interest signal bands and their evidence
+internal/core/schedule    pure: a rule's occurrences, next run and absolute window
 internal/core/tree        pure: tree shape, node addressing, matter filter, rendering
 internal/core/usecases    use cases; interfaces/; agents/; partialentities/
 internal/infrastructure   config, objects, atoms, wiki, clusters, markdown, extract, tree,
@@ -390,9 +405,10 @@ instance, not clients of a server you operate.
 ├── clusters/         # titleless associations (derived cache)
 ├── vocabulary/       # canonical names + aliases: topics.md, wiki-tags.md, source-tags.md
 ├── interests/        # the reader's standing rules (<slug>.md, records)
+├── automations/      # the reader's standing questions (<slug>.md, records)
 ├── asks/             # saved Ask conversations (<run-id>.md)
 ├── commands/         # the assistant's requests (pruned after a week; git-ignored)
-├── .thought-keeper/  # app state, hidden: favicons/ (derived), reader/seen.md (the seen watermark)
+├── .thought-keeper/  # app state, hidden: favicons/ (derived), reader/seen.md (both seen watermarks)
 ├── .trash/           # deletions (trash, not delete)
 └── (.git/ if you version the vault — the app keeps .gitignore current)
 ```

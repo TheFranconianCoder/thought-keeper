@@ -11,6 +11,9 @@
   import { scrollFade } from '../../lib/scroll-fade';
   import { scrollTopTarget } from '../../lib/scroll-top.svelte';
   import { asks, type PendingAsk } from '../../lib/stores/asks.svelte';
+  import { automations } from '../../lib/stores/automations.svelte';
+  import { activateAsks, isAskNew, markAskOpened, newSources } from '../../lib/new-sources.svelte';
+  import { openAutomations } from '../../lib/overlays';
   import { visibleCloud } from '../../lib/cloud';
   import { claims } from '../../lib/stores/claims.svelte';
   import { tooltip } from '../../lib/tooltip.svelte';
@@ -39,6 +42,11 @@
 
   let question = $state('');
   let tagFilter = $state('');
+  // The list pane is rendered on the wide layout even when one answer is open. Only a view that
+  // actually shows the list settles the answer batch; a narrow detail-only view answers for one row.
+  let wide = $state(
+    typeof window === 'undefined' ? true : window.matchMedia('(min-width: 861px)').matches,
+  );
 
   const tagCloud = $derived.by(() => {
     const counts = new Map<string, number>();
@@ -81,7 +89,36 @@
       else asks.clearSelection();
       if (!asks.loaded) void asks.load();
       if (claims.topics.length === 0 || claims.topicsStale) void claims.loadTopics();
+      if (!automations.loaded) void automations.load();
     });
+  });
+
+  $effect(() => {
+    const mq = window.matchMedia('(min-width: 861px)');
+    const onChange = (): void => {
+      wide = mq.matches;
+    };
+    onChange();
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  });
+
+  $effect(() => {
+    // The list is the one lens that settles the answer batch: opening the front door only summarizes
+    // the batch, and a narrow detail-only view answers for one row. Track the presence
+    // preconditions, so a phase that becomes active again (or the single-window election resolving
+    // after mount) retries the acknowledgment instead of leaving the rows marked.
+    if (route.view !== 'ask') return;
+    if (!route.id || wide) {
+      if (newSources.primary && newSources.active && newSources.asks.ack === 'idle') void activateAsks();
+    }
+  });
+
+  // Opening one answer is the reader's answer for that row: its mark drops in memory. On the wide
+  // layout the list itself already settled the batch.
+  $effect(() => {
+    const id = selected?.id ?? '';
+    if (id) untrack(() => markAskOpened(id));
   });
 
   $effect(() => {
@@ -126,7 +163,28 @@
   }
 
   function openSaved(id: string): void {
+    markAskOpened(id);
     navigate(askPath(id));
+  }
+
+  /** openScheduler prefills the editor with the current question and scope and opens the manager. */
+  function openScheduler(): void {
+    automations.draft = { question: question.trim(), source: routeSource };
+    openAutomations();
+  }
+
+  function openManager(): void {
+    automations.draft = null;
+    openAutomations();
+  }
+
+  /** automationWindow is the covered window a detail or a tooltip renders. */
+  function automationWindow(ask: AskSummary): string {
+    const from = ask.automation?.from;
+    const to = ask.automation?.to;
+    if (!from || !to) return '';
+    const fmt = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+    return `${fmt.format(new Date(from))} – ${fmt.format(new Date(to))}`;
   }
 
   /** backToList returns to the saved-query list: a REAL back when the reader came from it, so the
@@ -232,13 +290,19 @@
               {/if}
             </div>
           {:else}
-            <div class="saved-row" class:active={selected?.id === row.ask.id}>
+            <div class="saved-row" class:active={selected?.id === row.ask.id} class:is-new={isAskNew(row.ask)}>
               <button class="saved-open" onclick={() => openSaved(row.ask.id)}>
+                {#if isAskNew(row.ask)}<span class="new-dot" aria-hidden="true"></span>{/if}
                 <Icon name="ask" size={15} />
                 <span class="saved-main">
                   <span class="saved-question">{row.ask.question}</span>
                   <span class="saved-time">
                     {relTime(row.ask.updated_at)}{#if row.ask.tags?.length} · {row.ask.tags.slice(0, 2).join(' / ')}{/if}
+                    {#if row.ask.automation}
+                      · <span class="saved-automation" use:tooltip={automationWindow(row.ask)}>
+                        <Icon name="clock" size={10} /> {row.ask.automation.name}
+                      </span>
+                    {/if}
                   </span>
                 </span>
               </button>
@@ -289,6 +353,10 @@
       <div class="page-head ask-head">
         <div class="head-row">
           <h1>{t('ask.title')}</h1>
+          <span class="spacer"></span>
+          <button class="btn btn--ghost btn--sm" onclick={openManager}>
+            <Icon name="clock" size={13} /> <span class="btn-label">{t('ask.scheduled')}</span>
+          </button>
         </div>
         <p class="sub">{t('ask.sub')}</p>
       </div>
@@ -307,6 +375,9 @@
         />
         <button class="btn btn--primary" type="submit" disabled={!question.trim()}>
           {t('ask.submit')}
+        </button>
+        <button class="btn btn--secondary composer-schedule" type="button" onclick={openScheduler}>
+          <Icon name="clock" size={13} /> <span class="btn-label">{t('ask.scheduleThis')}</span>
         </button>
       </div>
       {#if routeSource}
@@ -349,6 +420,14 @@
                   <a class="chip" href={sourcePath(selected.source)} use:tooltip={t('ask.answeredFrom')}>
                     <Icon name="sources" size={11} /> {sourceName(selected.source)}
                   </a>
+                {/if}
+                {#if selected.automation}
+                  <span class="chip chip--automation" use:tooltip={automationWindow(selected)}>
+                    <Icon name="clock" size={11} /> {selected.automation.name}
+                    {#if automationWindow(selected)}
+                      <span class="automation-window">{automationWindow(selected)}</span>
+                    {/if}
+                  </span>
                 {/if}
                 <span class="grow"></span>
                 <CopyId text={selected.id} label={t('ask.idLabel')} display={selected.id.slice(0, 10)} />
@@ -525,6 +604,41 @@
     font-size: 11.5px;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .new-dot {
+    flex: none;
+    width: 6px;
+    height: 6px;
+    margin-right: -3px;
+    border-radius: 50%;
+    background: var(--accent);
+  }
+
+  .saved-automation {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    color: var(--info);
+  }
+
+  .chip--automation {
+    color: var(--info);
+  }
+
+  .automation-window {
+    color: var(--faint);
+    font-size: 10.5px;
+  }
+
+  .composer-schedule {
+    flex: none;
+  }
+
+  @media (max-width: 640px) {
+    .composer-schedule .btn-label {
+      display: none;
+    }
   }
 
   .run-status {

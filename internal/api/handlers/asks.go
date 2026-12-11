@@ -2,6 +2,8 @@ package handlers
 
 import (
 	"net/http"
+	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/oklog/ulid/v2"
@@ -14,9 +16,10 @@ import (
 // AskHandler serves the saved Ask area. Answers are written automatically by the query use case;
 // this handler only lists, reads and deletes.
 type AskHandler struct {
-	Lister  usecases.AskLister
-	Getter  usecases.AskGetter
-	Deleter usecases.AskDeleter
+	Lister       usecases.AskLister
+	Getter       usecases.AskGetter
+	Deleter      usecases.AskDeleter
+	UnseenLister usecases.AskUnseenLister
 }
 
 // List serves GET /api/v1/asks.
@@ -28,13 +31,36 @@ func (h AskHandler) List(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]payloads.AskSummary, 0, len(asks))
 	for _, a := range asks {
-		out = append(out, payloads.AskSummary{
-			ID: a.ID.String(), Question: a.Question, Tags: a.Tags, Source: a.Source,
-			CreatedAt: a.CreatedAt.UTC().Format("2006-01-02T15:04:05Z07:00"),
-			UpdatedAt: a.UpdatedAt.UTC().Format("2006-01-02T15:04:05Z07:00"),
-		})
+		out = append(out, payloads.AskSummaryFromUseCase(a))
 	}
 	payloads.WriteJSON(w, http.StatusOK, payloads.AskList{Asks: out, Count: len(out)})
+}
+
+// Unseen serves GET /api/v1/asks/unseen?since=<RFC3339>: the batch of finished answers created
+// after that instant, with the count, the newest page and the oldest creation. A missing or
+// unparsable `since` is invalid: there is no "all of it" answer.
+func (h AskHandler) Unseen(w http.ResponseWriter, r *http.Request) {
+	if h.UnseenLister == nil {
+		payloads.WriteError(w, types.ErrNotFound)
+		return
+	}
+	raw := strings.TrimSpace(r.URL.Query().Get("since"))
+	if raw == "" {
+		payloads.WriteError(w, types.New("invalid_body", "since is required", nil))
+		return
+	}
+	since, err := time.Parse(time.RFC3339, raw)
+	if err != nil {
+		payloads.WriteError(w, types.New("invalid_body", "since must be an RFC3339 timestamp", err))
+		return
+	}
+	limit := atoiDefault(r.URL.Query().Get("limit"), 8)
+	batch, err := h.UnseenLister(r.Context(), since, limit)
+	if err != nil {
+		payloads.WriteError(w, err)
+		return
+	}
+	payloads.WriteJSON(w, http.StatusOK, payloads.AskUnseenFromUseCase(batch))
 }
 
 // GetOne serves GET /api/v1/asks/{id}.
@@ -49,11 +75,7 @@ func (h AskHandler) GetOne(w http.ResponseWriter, r *http.Request) {
 		payloads.WriteError(w, err)
 		return
 	}
-	payloads.WriteJSON(w, http.StatusOK, payloads.Ask{
-		ID: a.ID.String(), Question: a.Question, Answer: a.Answer, Tags: a.Tags, Source: a.Source,
-		CreatedAt: a.CreatedAt.UTC().Format("2006-01-02T15:04:05Z07:00"),
-		UpdatedAt: a.UpdatedAt.UTC().Format("2006-01-02T15:04:05Z07:00"),
-	})
+	payloads.WriteJSON(w, http.StatusOK, payloads.AskFromUseCase(a))
 }
 
 // DeleteOne serves DELETE /api/v1/asks/{id}.

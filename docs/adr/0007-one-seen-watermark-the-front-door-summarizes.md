@@ -1,7 +1,9 @@
 # 0007 — One seen watermark: the front door summarizes the unread batch
 
 Status: accepted, 2026-11-20. Supersedes
-[0001](0001-the-two-seen-watermarks-point-one-way.md).
+[0001](0001-the-two-seen-watermarks-point-one-way.md). Extended by
+[0018](0018-one-seen-watermark-per-batch.md): one instant per batch — `sources_seen_at` for the
+source batch, `asks_seen_at` for the answer batch.
 
 ## Context
 
@@ -22,8 +24,9 @@ views described different windows of the same vault.
   batch, so its statistic and the list's rows can never disagree. `scope=start` is a read: it writes
   no file and publishes no event, which also means an older client cannot clear the marks by
   rendering the front door.
-- The record, the wire and the entity carry one instant (`sources_seen_at`). A record from the split
-  era answers with `sources_seen_at` — it is the baseline the marks had; the retired
+- For the source batch, the record, the wire and the entity carry one instant
+  (`sources_seen_at`). A record from the split era answers with `sources_seen_at` — it is the
+  baseline the marks had; the retired
   `start_seen_at` line is ignored and dropped by the next write, as is the older single `seen_at`
   line once it has been replaced.
 
@@ -35,5 +38,6 @@ views described different windows of the same vault.
   why it is titled "Unseen in Sources" and not "Since your last visit".
 - The activating window still keeps the batch it settled for its active phase, so the reader can see
   which rows it came for; every other window drops them at once, and the next phase clears the rest.
-- A future lens that shows the batch reads the same watermark. There is no scope left to declare —
-  only the rule that a lens either summarizes (settles nothing) or is the list (settles).
+- A future lens that shows the batch reads the same watermark. For the source batch there is no
+  scope left to declare — only the rule that a lens either summarizes (settles nothing) or is the
+  list (settles). (The answer batch added in 0018 carries its own instant, with the same rule.)

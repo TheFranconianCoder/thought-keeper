@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/oklog/ulid/v2"
 
@@ -37,6 +38,34 @@ func (f *fakeAskStore) Get(context.Context, ulid.ULID) (entities.Ask, error) {
 func (f *fakeAskStore) List(context.Context, int, int) ([]entities.Ask, error) { return f.saved, nil }
 func (f *fakeAskStore) Delete(context.Context, ulid.ULID) error                { return nil }
 func (f *fakeAskStore) Normalize(context.Context) (int, error)                 { return 0, nil }
+
+func (f *fakeAskStore) CreatedSince(_ context.Context, since time.Time, limit int) (interfaces.AskBatch, error) {
+	out := make([]entities.Ask, 0, len(f.saved))
+	var oldest time.Time
+	for _, a := range f.saved {
+		if !a.CreatedAt.After(since) {
+			continue
+		}
+		out = append(out, a)
+		if oldest.IsZero() || a.CreatedAt.Before(oldest) {
+			oldest = a.CreatedAt
+		}
+	}
+	if limit > 0 && len(out) > limit {
+		return interfaces.AskBatch{Count: len(out), Asks: out[:limit], Oldest: oldest}, nil
+	}
+	return interfaces.AskBatch{Count: len(out), Asks: out, Oldest: oldest}, nil
+}
+
+func (f *fakeAskStore) NewestCreated(context.Context) (time.Time, error) {
+	var newest time.Time
+	for _, a := range f.saved {
+		if a.CreatedAt.After(newest) {
+			newest = a.CreatedAt
+		}
+	}
+	return newest, nil
+}
 
 func TestQueryAnswersWithCitations(t *testing.T) {
 	ctx := context.Background()
@@ -127,6 +156,41 @@ func TestScopedQueryStaysInOneSource(t *testing.T) {
 		if tool.Name == "list_sources" || tool.Name == "list_topics" {
 			t.Errorf("scoped query was offered the vault-wide tool %q", tool.Name)
 		}
+	}
+}
+
+// TestAutomatedQueryWritesTheWindowAndProvenance: a scheduled question appends the absolute window
+// to the system prompt and records the rule and the window on the saved answer.
+func TestAutomatedQueryWritesTheWindowAndProvenance(t *testing.T) {
+	ctx := context.Background()
+	from := time.Date(2026, 12, 10, 18, 0, 0, 0, time.UTC)
+	to := time.Date(2026, 12, 11, 18, 0, 0, 0, time.UTC)
+	gw := &fakeGateway{responses: []interfaces.AgentResponse{
+		{Message: interfaces.AgentMessage{Role: "assistant", Content: "Nothing new."}, TotalTokens: 5},
+	}}
+	asks := &fakeAskStore{}
+	uc := usecases.Query{
+		Atoms: &fakeAtomRepo{}, Lexical: fakeSearch{}, Asks: asks, Runs: &fakeRunRepo{},
+		Gateway: gw, Model: "test", MaxIterations: 4, Clock: fixedClock{},
+	}
+	if _, err := uc.AskAutomated(ctx, ulid.Make(), "What is new?", "", usecases.AutomatedAsk{
+		Slug: "morning-digest", Name: "Morning digest", From: from, To: to,
+	}); err != nil {
+		t.Fatalf("automated query: %v", err)
+	}
+	if len(gw.requests) == 0 || !strings.Contains(gw.requests[0].Messages[0].Content, "scheduled automation") {
+		t.Fatal("the window paragraph was not appended to the system prompt")
+	}
+	system := gw.requests[0].Messages[0].Content
+	if !strings.Contains(system, from.Format(time.RFC3339)) || !strings.Contains(system, to.Format(time.RFC3339)) {
+		t.Fatalf("system prompt lacks the absolute window: %q", system)
+	}
+	if len(asks.saved) != 1 || asks.saved[0].Automation == nil {
+		t.Fatalf("saved asks = %+v, want the provenance", asks.saved)
+	}
+	got := asks.saved[0].Automation
+	if got.Slug != "morning-digest" || !got.From.Equal(from) || !got.To.Equal(to) {
+		t.Fatalf("provenance = %+v, want slug and window", got)
 	}
 }
 

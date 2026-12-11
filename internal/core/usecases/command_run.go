@@ -118,7 +118,7 @@ func (uc Commands) Run(ctx context.Context, text string, refs CommandRefs) (part
 		if err := uc.resolveByVocabulary(ctx, &cmd); err != nil {
 			return partialentities.PartialCommand{}, err
 		}
-	} else if err := uc.resolve(ctx, &cmd); err != nil {
+	} else if err := uc.resolve(ctx, &cmd, parsed.WholeList); err != nil {
 		return partialentities.PartialCommand{}, err
 	}
 	// An explicit tag that the vault does not carry is not an answer of zero: the user named a
@@ -215,11 +215,15 @@ func (uc Commands) interpret(ctx context.Context, text string, refs CommandRefs)
 func reconcileCriteria(parsed *ParsedCommand) {
 	c := &parsed.Criteria
 	// An activity without a window narrows nothing; read it as no activity instead of letting it
-	// look like a filter that matched the whole vault.
+	// look like a filter that matched the whole vault. A source request that named the activity
+	// asked for the unfiltered list, which the wholeList flag lets through resolve's invariant.
 	if c.Activity == entities.SourceActivityAny && c.Window.Empty() {
 		c.Activity = entities.SourceActivityAdded
 		parsed.Notes = append(parsed.Notes,
 			"\"any\" was named without a time window, so it narrows nothing; the whole list stays")
+		if parsed.Lens == entities.CommandSources || parsed.Lens == entities.CommandAttention {
+			parsed.WholeList = true
+		}
 	}
 	switch parsed.Lens {
 	case entities.CommandSources, entities.CommandAttention:
@@ -482,15 +486,17 @@ func (uc Commands) warn(ctx context.Context, msg string, err error) {
 }
 
 // resolve materializes the set. It is deterministic: the rows, the window and the order all come
-// from the index, and the criteria that the index cannot express are applied here, in Go.
-func (uc Commands) resolve(ctx context.Context, cmd *entities.Command) error {
+// from the index, and the criteria that the index cannot express are applied here, in Go. wholeList
+// is the one exception to the "narrows nothing" invariant: a source request that named a windowless
+// activity asked for the unfiltered list, and the reading already carries the note that says so.
+func (uc Commands) resolve(ctx context.Context, cmd *entities.Command, wholeList bool) error {
 	switch cmd.Lens {
 	case entities.CommandSources, entities.CommandAttention:
 		// THE invariant. A source list is answered only when the reading says something about a
 		// SOURCE. A criterion that belongs to another lens (a claim topic, say) is not a filter:
 		// answering with the whole vault looks like a result and is the worst thing this feature
 		// can do. It is caught here, after the reading, before anything is written.
-		if !cmd.Criteria.NarrowsSources() {
+		if !cmd.Criteria.NarrowsSources() && !wholeList {
 			return types.New("unparsed",
 				"nothing in that request narrows a source list (a topic is a claim dimension)", nil)
 		}

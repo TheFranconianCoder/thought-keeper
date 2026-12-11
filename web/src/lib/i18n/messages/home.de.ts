@@ -17,6 +17,8 @@ export const homeDe: Record<string, string> = {
   'home.needsFindings.many': '{count} Befunde',
   'home.needsUnclustered.one': '{count} Aussage ohne Cluster',
   'home.needsUnclustered.many': '{count} Aussagen ohne Cluster',
+  'home.needsAutomation.one': 'geplante Frage „{name}“ fehlgeschlagen',
+  'home.needsAutomation.many': '{count} geplante Fragen fehlgeschlagen, darunter „{name}“',
 
   // Die Aktivitätsstatistik: der Stapel, auf den die Quellenliste noch nicht geöffnet wurde. Start
   // markiert ab demselben Wasserzeichen wie die Zeilen, damit Zusammenfassung und Marken nie
@@ -29,6 +31,10 @@ export const homeDe: Record<string, string> = {
   'home.changedSources.many': '{count} aktualisierte Quellen',
   'home.moreSources': '+{count} weitere',
   'home.openSources': 'Zu den Quellen',
+  'home.unseenAsks': 'Ungelesen in Ask',
+  'home.openAsks': 'Zu Ask',
+  'home.newAnswers.one': '{count} neue Antwort',
+  'home.newAnswers.many': '{count} neue Antworten',
   'home.emptySourcesTitle': 'Noch keine Quelle',
   'home.emptySourcesText':
     'Füge eine Markdown-Datei, ein PDF, ein EPUB, reinen Text oder einen Link hinzu — oder stelle eine Frage; der Tresor darf antworten, dass er noch leer ist.',

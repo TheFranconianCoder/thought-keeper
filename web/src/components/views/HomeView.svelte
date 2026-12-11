@@ -11,6 +11,7 @@
   import { pipelineLabel } from '../../lib/source-state';
   import { newSources } from '../../lib/new-sources.svelte';
   import { asks } from '../../lib/stores/asks.svelte';
+  import { automations } from '../../lib/stores/automations.svelte';
   import { interests } from '../../lib/stores/interests.svelte';
   import { sourceWindow } from '../../lib/stores/source-window.svelte';
   import { system } from '../../lib/stores/system.svelte';
@@ -48,6 +49,13 @@
 
   const status = $derived(system.status);
   const recentQuestions = $derived(asks.recent.slice(0, 3));
+  // The answer batch the Ask list has not been opened on yet. Like the source statistic it is a
+  // summary: Start settles nothing, and the card is absent when nothing is unseen.
+  const askBatch = $derived(asks.unseen);
+  const showAskCard = $derived((askBatch?.count ?? 0) > 0);
+  const failedAutomations = $derived(
+    automations.items.filter((item) => item.enabled && item.last_status === 'failed'),
+  );
   // A card that would only say "nothing happened" is one card too many: like the signal lines it is
   // absent when quiet. The skeleton is shown while the first answer is on its way.
   const showActivity = $derived(
@@ -69,7 +77,7 @@
   const needs = $derived.by(() => {
     const index = status?.index;
     if (!index) return [];
-    const items: { key: string; text: string; path: string }[] = [];
+    const items: { key: string; text: string; path: string; tooltip?: string }[] = [];
     if (index.failed > 0) {
       items.push({ key: 'failed', text: tn('home.needsFailed', index.failed), path: '#/attention' });
     }
@@ -78,6 +86,17 @@
     }
     if (index.unclustered > 0) {
       items.push({ key: 'unclustered', text: tn('home.needsUnclustered', index.unclustered), path: '#/status' });
+    }
+    if (failedAutomations.length > 0) {
+      // Name the failing rule and carry its reason: the reader learns WHY it failed on Start itself,
+      // without opening the manager. `last_error` rides the tooltip, as the manager's error line does.
+      const first = failedAutomations[0];
+      items.push({
+        key: 'automation',
+        text: tn('home.needsAutomation', failedAutomations.length, { name: first.name }),
+        path: '#/ask?automations=1',
+        tooltip: first.last_error || '',
+      });
     }
     return items;
   });
@@ -115,12 +134,23 @@
 
   $effect(() => {
     if (router.current.view !== 'home') return;
+    // The answer batch re-reads when a run lands (revision) or the Ask list acknowledges it (the
+    // asks baseline). The card only summarizes, so this read writes nothing.
+    void newSources.asks.since;
+    void asks.revision;
+    void automations.revision;
+    untrack(() => void asks.refreshUnseen());
+  });
+
+  $effect(() => {
+    if (router.current.view !== 'home') return;
     // Everything else is owned by the event stream (sync.ts). What is read here is only what it
     // does not carry: the three questions the door shows and the rules that name a queue entry.
     untrack(() => {
       if (!system.status) void system.loadStatus();
       void asks.loadRecent();
       void interests.load();
+      void automations.load();
     });
   });
 
@@ -259,7 +289,7 @@
           <span class="signal-text">{t('home.needsYou')}</span>
           {#each needs as item, index (item.key)}
             {#if index > 0}<span class="sep">·</span>{/if}
-            <a class="signal-chip" href={item.path}>{item.text}</a>
+            <a class="signal-chip" href={item.path} use:tooltip={item.tooltip ?? ''}>{item.text}</a>
           {/each}
         </div>
       {/if}
@@ -361,6 +391,39 @@
           </div>
         {/if}
       {/if}
+    </section>
+  {/if}
+
+  {#if showAskCard}
+    <section class="home-card home-asks" aria-label={t('home.unseenAsks')}>
+      <div class="card-head">
+        <h2>{t('home.unseenAsks')}</h2>
+        {#if askBatch?.oldest_at}
+          <span class="card-window">{t('home.unseenOldest', { age: relTime(askBatch.oldest_at) })}</span>
+        {/if}
+        <button class="card-cta" onclick={() => navigate('#/ask')}>
+          {t('home.openAsks')} <Icon name="chevronRight" size={12} />
+        </button>
+      </div>
+      <div class="activity-group">
+        <div class="activity-head">
+          <span class="activity-count activity-count--new">{tn('home.newAnswers', askBatch?.count ?? 0)}</span>
+        </div>
+        <div class="activity-chips">
+          {#each askBatch?.asks ?? [] as ask (ask.id)}
+            <button class="source-chip" use:tooltip={ask.question} onclick={() => navigate(askPath(ask.id))}>
+              <Icon name="ask" size={12} />
+              <span class="source-chip-name">{ask.question}</span>
+              {#if ask.automation}<span class="ask-rule">{ask.automation.name}</span>{/if}
+            </button>
+          {/each}
+          {#if (askBatch?.count ?? 0) > (askBatch?.asks?.length ?? 0)}
+            <span class="activity-more">
+              {t('home.moreSources', { count: (askBatch?.count ?? 0) - (askBatch?.asks?.length ?? 0) })}
+            </span>
+          {/if}
+        </div>
+      </div>
     </section>
   {/if}
 </div>
@@ -689,6 +752,14 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .ask-rule {
+    flex: none;
+    padding-left: 6px;
+    border-left: 1px solid var(--line);
+    color: var(--info);
+    font-size: 10.5px;
   }
 
   .activity-more {

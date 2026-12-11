@@ -10,6 +10,8 @@ export const askEn: Record<string, string> = {
   'ask.onlySource': 'Only this source',
   'ask.clearSource': 'Ask across the whole vault',
   'ask.answeredFrom': 'Answered from this source',
+  'ask.scheduled': 'Scheduled',
+  'ask.scheduleThis': 'Schedule this question',
 
   'ask.savedQueries': 'Saved queries',
   'ask.savedSub': 'Every answer is saved automatically.',

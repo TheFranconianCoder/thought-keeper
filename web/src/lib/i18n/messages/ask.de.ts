@@ -10,6 +10,8 @@ export const askDe: Record<string, string> = {
   'ask.onlySource': 'Nur diese Quelle',
   'ask.clearSource': 'Im ganzen Tresor fragen',
   'ask.answeredFrom': 'Aus dieser Quelle beantwortet',
+  'ask.scheduled': 'Geplant',
+  'ask.scheduleThis': 'Diese Frage planen',
 
   'ask.savedQueries': 'Gespeicherte Fragen',
   'ask.savedSub': 'Jede Antwort wird automatisch gespeichert.',

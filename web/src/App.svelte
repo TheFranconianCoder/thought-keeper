@@ -2,6 +2,7 @@
   import { onMount, tick, untrack } from 'svelte';
   import AddSourceDialog from './components/overlays/AddSourceDialog.svelte';
   import AssistantDialog from './components/overlays/AssistantDialog.svelte';
+  import AutomationsDialog from './components/overlays/AutomationsDialog.svelte';
   import ConfigDialog from './components/overlays/ConfigDialog.svelte';
   import DuplicateWindow from './components/overlays/DuplicateWindow.svelte';
   import InterestsDialog from './components/overlays/InterestsDialog.svelte';
@@ -186,6 +187,7 @@
 <AssistantDialog />
 <AddSourceDialog />
 <InterestsDialog />
+<AutomationsDialog />
 <ConfigDialog />
 <ConfirmDialog />
 <DuplicateWindow />

@@ -101,6 +101,16 @@ const (
 	askWrapUpReserve = 90 * time.Second
 )
 
+// AutomatedAsk is the provenance of a scheduled question: the rule, its current name and the
+// absolute window this run covers. The name is used in the prompt only; the saved answer stores the
+// slug, the window and no name.
+type AutomatedAsk struct {
+	Slug string
+	Name string
+	From time.Time
+	To   time.Time
+}
+
 // Ask answers one question over the vault.
 func (uc Query) Ask(ctx context.Context, runID ulid.ULID, question string) (QueryResult, error) {
 	return uc.AskScoped(ctx, runID, question, "")
@@ -108,6 +118,17 @@ func (uc Query) Ask(ctx context.Context, runID ulid.ULID, question string) (Quer
 
 // AskScoped answers one question, restricted to a single source when scope is set.
 func (uc Query) AskScoped(ctx context.Context, runID ulid.ULID, question, sourceHash string) (QueryResult, error) {
+	return uc.ask(ctx, runID, question, sourceHash, nil)
+}
+
+// AskAutomated answers a scheduled question. It is an ordinary Ask with an absolute window appended
+// to the system prompt and the rule's provenance written on the saved answer.
+func (uc Query) AskAutomated(ctx context.Context, runID ulid.ULID, question, sourceHash string, automation AutomatedAsk) (QueryResult, error) {
+	return uc.ask(ctx, runID, question, sourceHash, &automation)
+}
+
+// ask is the shared body of a person-asked and a scheduled question.
+func (uc Query) ask(ctx context.Context, runID ulid.ULID, question, sourceHash string, automation *AutomatedAsk) (QueryResult, error) {
 	scope := strings.TrimSpace(sourceHash)
 	if scope != "" && !entities.IsSHA256Hex(scope) {
 		return QueryResult{}, fmt.Errorf("query: invalid source hash %q", scope)
@@ -626,6 +647,9 @@ func (uc Query) AskScoped(ctx context.Context, runID ulid.ULID, question, source
 	if scoped {
 		system = agents.QuerySourceSystem(sourceName, scope)
 	}
+	if automation != nil {
+		system += "\n\n" + agents.AutomationWindowSystem(automation.Name, automation.Slug, automation.From, automation.To)
+	}
 	maxToolResult, maxHistory := uc.MaxToolResult, uc.MaxHistoryChars
 	if maxToolResult <= 0 {
 		maxToolResult = askMaxToolResult
@@ -675,10 +699,16 @@ func (uc Query) AskScoped(ctx context.Context, runID ulid.ULID, question, source
 	// record's id, so the saved answer stays traceable to the run that produced it.
 	if uc.Asks != nil {
 		now := uc.Clock.Now()
-		if err := uc.Asks.Write(ctx, entities.Ask{
+		ask := entities.Ask{
 			ID: runID, Question: question, Answer: answer, Tags: AskTags(ctx, question, answer, uc.Atoms, uc.Index),
 			Source: scope, CreatedAt: now, UpdatedAt: now,
-		}); err != nil && uc.Log != nil {
+		}
+		if automation != nil {
+			ask.Automation = &entities.AskAutomation{
+				Slug: automation.Slug, From: automation.From, To: automation.To,
+			}
+		}
+		if err := uc.Asks.Write(ctx, ask); err != nil && uc.Log != nil {
 			uc.Log.Warn("ask: could not save the question/answer", "run", runID, "err", err)
 		}
 	}

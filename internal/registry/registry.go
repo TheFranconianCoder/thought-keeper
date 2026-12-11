@@ -18,6 +18,7 @@ import (
 	"github.com/TheFranconianCoder/thought-keeper/internal/core/usecases/interfaces"
 	"github.com/TheFranconianCoder/thought-keeper/internal/infrastructure/asks"
 	"github.com/TheFranconianCoder/thought-keeper/internal/infrastructure/atoms"
+	"github.com/TheFranconianCoder/thought-keeper/internal/infrastructure/automations"
 	"github.com/TheFranconianCoder/thought-keeper/internal/infrastructure/clusters"
 	"github.com/TheFranconianCoder/thought-keeper/internal/infrastructure/commands"
 	"github.com/TheFranconianCoder/thought-keeper/internal/infrastructure/config"
@@ -70,9 +71,12 @@ type Deps struct {
 	Capture       usecases.Derivation
 	// ClusterPass is step 4: the titleless association of claims.
 	ClusterPass usecases.Clusters
-	Cleanup     usecases.Maintenance
-	Query       usecases.Query
-	Lint        usecases.Lint
+	// Cleanup settles every cluster pass by itself.
+	Cleanup usecases.Maintenance
+	Query   usecases.Query
+	Lint    usecases.Lint
+	// Automations is the reader's standing questions; the app's worker looks for owed occurrences.
+	Automations usecases.Automations
 	AddURL      usecases.URLs
 	RefreshURLs usecases.URLs
 	// QueueURLs claims the links a wiki page brings before anything is fetched; MarkURLFailed records
@@ -136,6 +140,7 @@ func Build(
 	pipeline handlers.PipelineProvider,
 	clusterQueue handlers.ClusterQueue,
 	reconciler handlers.Reconciler,
+	automationRun handlers.AutomationRunner,
 	gate router.Gate,
 	ready Readiness,
 	hub *stream.Hub,
@@ -154,6 +159,7 @@ func Build(
 	clusterStore := clusters.New(cfg.ClustersDir())
 	clusterRepo := sqlc.NewClusterRepository(db)
 	askStore := asks.New(cfg.AsksDir())
+	automationStore := automations.New(cfg.AutomationsDir())
 	vocabStore := vocabulary.New(cfg.VocabularyDir())
 	wikiStore := wiki.New(cfg.WikiDir())
 	runRepo := sqlc.NewRunRepository(db)
@@ -161,7 +167,7 @@ func Build(
 	searchRepo := sqlc.NewSearchRepository(db, persistence.HasFTS5(db))
 	commandStore := commands.New(cfg.CommandsDir())
 	clock := gateways.SystemClock{}
-	readerState := &usecases.Reader{Store: reader.New(cfg.ReaderDir()), Index: index, Clock: clock}
+	readerState := &usecases.Reader{Store: reader.New(cfg.ReaderDir()), Index: index, Asks: askStore, Clock: clock}
 	runner := gateways.ExecRunner{}
 	pdfAvailable := runner.Available(cfg.PDF.TextTool)
 	ocrAvailable := runner.Available(cfg.OCR.Rasterizer) && runner.Available(cfg.OCR.Tesseract)
@@ -363,7 +369,8 @@ func Build(
 		Delete: sources.DeleteOwned,
 	}
 
-	asks := usecases.Asks{Store: askStore, Atoms: atomRepo, Sources: index}
+	asks := usecases.Asks{Store: askStore, Atoms: atomRepo, Automations: automationStore, Sources: index}
+	automationsUC := usecases.Automations{Store: automationStore, Sources: index, Clock: clock}
 	commandRetention := durationOr(cfg.Assistant.Retention, 7*24*time.Hour, log, "assistant.retention")
 	commands := usecases.Commands{
 		Store: commandStore, Index: index, Atoms: atomRepo, Wiki: wikiStore, Vocab: vocabStore,
@@ -512,7 +519,11 @@ func Build(
 			State: readerState.State, Activator: readerState.Activate, Notifier: hub,
 		},
 		Search: handlers.SearchHandler{Search: query.Search},
-		Asks:   handlers.AskHandler{Lister: asks.List, Getter: asks.Get, Deleter: asks.Delete},
+		Asks:   handlers.AskHandler{Lister: asks.List, Getter: asks.Get, Deleter: asks.Delete, UnseenLister: asks.Unseen},
+		Automations: handlers.AutomationHandler{
+			Lister: automationsUC.List, Saver: automationsUC.Save,
+			Deleter: automationsUC.Delete, Runner: automationRun, Notifier: hub,
+		},
 		Commands: handlers.CommandHandler{
 			Runner: commands.Run, Lister: commands.List, Getter: commands.Get, Deleter: commands.Delete,
 			Notifier: hub,
@@ -555,6 +566,7 @@ func Build(
 		ClusterPass:            clusters,
 		Cleanup:                maintenance,
 		Query:                  query,
+		Automations:            automationsUC,
 		Lint:                   lintUC,
 		AddURL:                 urls,
 		RefreshURLs:            urls,

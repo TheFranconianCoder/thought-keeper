@@ -77,3 +77,18 @@ export function openConfig(field = ''): void {
 export function closeConfig(): void {
   navigate(withoutQuery('config', 'field'));
 }
+
+/** The automations manager is an overlay on the Ask lens, like the interests book: opening it from
+ *  the composer or the head never loses the reader's place. The question a draft was seeded with is
+ *  local store state, never an address — free text never enters one. */
+export function automationsOpen(): boolean {
+  return router.current.params.get('automations') === '1';
+}
+
+export function openAutomations(): void {
+  navigate(withQuery('automations', '1'));
+}
+
+export function closeAutomations(): void {
+  navigate(withoutQuery('automations'));
+}

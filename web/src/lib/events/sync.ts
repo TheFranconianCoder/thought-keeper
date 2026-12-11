@@ -9,6 +9,7 @@ import { bookmarkWindow, failedWindow, sourceWindow, staleWindow } from '../stor
 import { claims } from '../stores/claims.svelte';
 import { wiki } from '../stores/wiki.svelte';
 import { asks } from '../stores/asks.svelte';
+import { automations } from '../stores/automations.svelte';
 import { assistant } from '../stores/assistant.svelte';
 import { applySharedSeen, refreshNewSources, retryNewSources } from '../new-sources.svelte';
 import { checkForUpdate } from '../update.svelte';
@@ -45,7 +46,8 @@ type Scope =
   | 'vault' // layout, duplicates and vocabulary health (Status)
   | 'vocabulary'
   | 'wiki'
-  | 'asks';
+  | 'asks'
+  | 'automations';
 
 /** How long state scopes wait so one run's source/clusters/run frames become one batch. */
 const SCOPE_COALESCE_MS = 150;
@@ -105,7 +107,7 @@ async function loadScope(scope: Scope): Promise<void> {
       sourceWindow.invalidate();
       bookmarkWindow.invalidate();
       failedWindow.invalidate();
-  staleWindow.invalidate();
+      staleWindow.invalidate();
       return;
     case 'source':
       if (sourceDetailVisible() && sources.selectedHash) await sources.refresh();
@@ -144,6 +146,11 @@ async function loadScope(scope: Scope): Promise<void> {
       return;
     case 'asks':
       await asks.refresh();
+      return;
+    case 'automations':
+      // A frame moves the rule list and its revision; apply() re-reads the rules so views keyed on
+      // the revision (the Ask rows, the Start card) follow without a full load.
+      automations.apply();
       return;
   }
 }
@@ -257,6 +264,9 @@ function handleRun(data: Record<string, unknown>): void {
     // list is what turns a finished run into its saved row.
     schedule('asks');
     asks.observeRun(runID);
+    // The Start card counts the finished answer against the Ask watermark; it re-reads without a
+    // full list load.
+    void asks.refreshUnseen();
     return;
   }
   if (op === 'summary') {
@@ -354,11 +364,16 @@ function handleFrame(frame: StreamFrame): void {
       // twice.
       assistant.applyFrame(data);
       return;
+    case 'automation':
+      // A rule was saved, or a run of it started/ended. The answer's batch may have grown too. The
+      // rule list is a coalesced state scope like any other; the unseen batch is re-read beside it.
+      schedule('automations');
+      void asks.refreshUnseen();
+      return;
     case 'reader':
-      // Another client opened the list: the batch is no longer unseen here. Only a forward move is
-      // applied, so a late frame cannot re-open what was already seen. There is one watermark, so
-      // every frame speaks for both lenses.
-      applySharedSeen(String(data.seen_at ?? ''));
+      // Another client opened a list: that batch is no longer unseen here. Only a forward move is
+      // applied, and only to the batch the frame names.
+      applySharedSeen(String(data.scope ?? 'sources'), String(data.seen_at ?? ''));
       return;
     default:
       // Forward compatibility: unknown event types are ignored, never guessed at.
@@ -392,11 +407,13 @@ export async function resyncAll(force = false): Promise<void> {
     topicsVisible() ? claims.loadTopics() : Promise.resolve(),
     asks.load(),
     interests.load(true),
+    automations.load(true),
     // A reconnect may have missed a `reader` frame; a failed acknowledgment gets another chance
     // (the visible Start/Sources view calls it when `ack` returns to idle).
     refreshNewSources(),
   ]);
   retryNewSources();
+  void asks.refreshUnseen();
 
   await Promise.all([
     sourceDetailVisible() && sources.selectedHash ? sources.refresh() : Promise.resolve(),

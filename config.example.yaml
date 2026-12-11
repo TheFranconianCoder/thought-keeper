@@ -46,6 +46,10 @@ vault:
                                            # interest. They decide which NEW sources join the
                                            # read-later queue. Records, not caches: they travel with
                                            # the vault and are never pruned.
+    automations: 'automations'             # the reader's standing questions: one Markdown file per
+                                           # rule. Each starts an ordinary Ask at its wall-clock time
+                                           # and keeps the answer. Records, not caches: the index
+                                           # cannot rebuild them, so they travel with the vault.
     trash: '.trash'
     git:
         ignore_derived: true               # a vault under version control: keep the DERIVED files

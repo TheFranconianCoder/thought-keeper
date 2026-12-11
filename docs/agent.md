@@ -190,6 +190,13 @@ refuses a claim that does not come from it and omits cluster peers (a peer may b
 source). A question about what changed in the open source is answered from its change record. If that
 one source does not contain the answer, the answer says so; it never widens the scope silently.
 
+A **scheduled question** appends one paragraph to the system prompt. It names the rule and gives the
+run's window as two ABSOLUTE instants (UTC `from` and `to`) that belong to the run: the agent binds
+`list_sources` to `since=<from>` and covers the whole window, and it never parses a window out of the
+question, widens it, narrows it or turns it into a rolling phrase. A scheduled answer is otherwise an
+ordinary Ask: the same tools, the same citations, and the saved record carries the rule's slug and
+the window (ADR 0017).
+
 The answer cites **claims** as `[[claim:<id>|short claim text]]` and a **source's overview** as
 `[[source:<hash>|<source title>]]`. A claim citation supports a precise statement; a source citation
 supports a statement taken from that source's overview. Clusters, pages and chapters are never

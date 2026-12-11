@@ -1,10 +1,14 @@
 import { json, request, requestText } from './client';
 import type {
   AskList,
+  AskUnseen,
   Atom,
   AtomDuplicates,
   AtomList,
   AtomRelated,
+  Automation,
+  AutomationList,
+  AutomationRequest,
   CaptureResult,
   ClusterResult,
   Command,
@@ -71,11 +75,11 @@ export const api = {
   reloadConfig: () => request<ConfigWriteResult>('/config/reload', { method: 'POST' }),
 
   // ── Reader ─────────────────────────────────────────────────────────────
-  /** reader reads the seen watermark without acknowledging anything (a resync). */
+  /** reader reads both seen instants without acknowledging anything (a resync). */
   reader: (signal?: AbortSignal) => request<ReaderState>('/reader', { signal }),
-  /** readerActive answers the lens that became active with the batch baseline and lets the Sources
-   *  list acknowledge it for every client. Opening Start settles nothing: the front door only
-   *  summarizes the batch the list still marks. */
+  /** readerActive answers the lens that became active with that batch's baseline and settles it for
+   *  every client: the Sources list advances `sources_seen_at`, the Ask list `asks_seen_at`. Opening
+   *  Start settles nothing: the front door only summarizes the batches the lists still mark. */
   readerActive: (scope: ReaderScope, signal?: AbortSignal) =>
     request<ReaderActivation>(withQuery('/reader/active', { scope }), { method: 'POST', signal }),
 
@@ -214,11 +218,23 @@ export const api = {
 
   // ── Ask ────────────────────────────────────────────────────────────────
   asks: (limit = 50) => request<AskList>(withQuery('/asks', { limit })),
+  /** asksUnseen asks for the batch created after the Ask list's watermark. */
+  asksUnseen: (since: string, limit = 8, signal?: AbortSignal) =>
+    request<AskUnseen>(withQuery('/asks/unseen', { since, limit }), { signal }),
   ask: (id: string) => request<SavedAsk>(`/asks/${enc(id)}`),
   deleteAsk: (id: string) => request<{ id: string }>(`/asks/${enc(id)}`, { method: 'DELETE' }),
   query: (question: string, source = '') =>
     request<DistillResponse>('/query', json('POST', { question, ...(source ? { source } : {}) })),
   run: (id: string) => request<Run>(`/runs/${enc(id)}`),
+
+  // ── Automations ────────────────────────────────────────────────────────
+  automations: () => request<AutomationList>('/automations'),
+  saveAutomation: (slug: string, body: AutomationRequest) =>
+    request<Automation>(slug ? `/automations/${enc(slug)}` : '/automations', json(slug ? 'PUT' : 'POST', body)),
+  deleteAutomation: (slug: string) =>
+    request<{ slug: string }>(`/automations/${enc(slug)}`, { method: 'DELETE' }),
+  runAutomation: (slug: string) =>
+    request<{ run_id: string }>(`/automations/${enc(slug)}/run`, { method: 'POST' }),
 
   // ── Assistant ──────────────────────────────────────────────────────────
   commands: (limit = 20) => request<CommandList>(withQuery('/commands', { limit })),

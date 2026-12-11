@@ -40,6 +40,7 @@ func publishWrites(hub *stream.Hub) func(http.Handler) http.Handler {
 			// "I am here" reload the desktop's pages.
 			if strings.Contains(r.URL.Path, "/window/") || strings.HasPrefix(r.URL.Path, "/api/v1/commands") ||
 				strings.HasPrefix(r.URL.Path, "/api/v1/config") ||
+				strings.HasPrefix(r.URL.Path, "/api/v1/automations") ||
 				strings.HasPrefix(r.URL.Path, "/api/v1/reader") {
 				next.ServeHTTP(w, r)
 				return

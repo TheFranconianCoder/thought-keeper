@@ -24,6 +24,12 @@ func (f *fakeReaderStore) WriteSeen(_ context.Context, at time.Time) error {
 	return nil
 }
 
+func (f *fakeReaderStore) WriteAsksSeen(_ context.Context, at time.Time) error {
+	f.state.AsksSeenAt = at
+	f.writes = append(f.writes, at)
+	return nil
+}
+
 type fakeReaderIndex struct{ newest time.Time }
 
 func (f fakeReaderIndex) MaxSourceActivityAt(context.Context) (time.Time, error) {
@@ -172,5 +178,76 @@ func TestStateReadsWithoutAcknowledging(t *testing.T) {
 	}
 	if len(store.writes) != 0 {
 		t.Fatalf("state wrote: %v", store.writes)
+	}
+}
+
+// TestAsksActivationSettlesOnlyTheAnswerBatch: the Ask list moves asks_seen_at to the newest stored
+// creation and leaves the source batch alone; a second acknowledgment with nothing newer writes
+// nothing.
+func TestAsksActivationSettlesOnlyTheAnswerBatch(t *testing.T) {
+	answers := &fakeAskStore{saved: []entities.Ask{
+		{CreatedAt: at(7)},
+		{CreatedAt: at(9)},
+	}}
+	store := &fakeReaderStore{state: entities.ReaderState{SourcesSeenAt: at(6), AsksSeenAt: at(5)}}
+	uc := usecases.Reader{Store: store, Index: fakeReaderIndex{newest: at(11)}, Asks: answers, Clock: fakeReaderClock{now: at(10)}}
+
+	act, err := uc.Activate(context.Background(), entities.ReaderScopeAsks)
+	if err != nil {
+		t.Fatalf("activate: %v", err)
+	}
+	if !act.Since.Equal(at(5)) || !act.SeenAt.Equal(at(9)) {
+		t.Fatalf("since/seen = %v/%v, want 5/9", act.Since, act.SeenAt)
+	}
+	if !store.state.SourcesSeenAt.Equal(at(6)) {
+		t.Fatalf("sources moved to %v", store.state.SourcesSeenAt)
+	}
+	if !store.state.AsksSeenAt.Equal(at(9)) {
+		t.Fatalf("asks = %v, want the newest creation", store.state.AsksSeenAt)
+	}
+
+	act, err = uc.Activate(context.Background(), entities.ReaderScopeAsks)
+	if err != nil {
+		t.Fatalf("second activate: %v", err)
+	}
+	if !act.SeenAt.Equal(at(9)) {
+		t.Fatalf("second seen = %v, want 9", act.SeenAt)
+	}
+	if len(store.writes) != 1 {
+		t.Fatalf("writes = %v, want one", store.writes)
+	}
+}
+
+// TestFirstAsksActivationInitializesToNow: a fresh vault's first Ask visit settles at the clock and
+// does not flag the whole history; the source batch stays untouched.
+func TestFirstAsksActivationInitializesToNow(t *testing.T) {
+	store := &fakeReaderStore{state: entities.ReaderState{SourcesSeenAt: at(6)}}
+	uc := usecases.Reader{Store: store, Asks: &fakeAskStore{}, Clock: fakeReaderClock{now: at(10)}}
+
+	act, err := uc.Activate(context.Background(), entities.ReaderScopeAsks)
+	if err != nil {
+		t.Fatalf("activate: %v", err)
+	}
+	if !act.First || !act.SeenAt.Equal(at(10)) {
+		t.Fatalf("first/seen = %v/%v, want true/10", act.First, act.SeenAt)
+	}
+	if !store.state.SourcesSeenAt.Equal(at(6)) {
+		t.Fatalf("sources moved to %v", store.state.SourcesSeenAt)
+	}
+	if !store.state.AsksSeenAt.Equal(at(10)) {
+		t.Fatalf("asks = %v, want now", store.state.AsksSeenAt)
+	}
+}
+
+// TestSourcesActivationLeavesTheAnswerBatchAlone: the two batches are independent.
+func TestSourcesActivationLeavesTheAnswerBatchAlone(t *testing.T) {
+	store := &fakeReaderStore{state: entities.ReaderState{SourcesSeenAt: at(6), AsksSeenAt: at(5)}}
+	uc := usecases.Reader{Store: store, Index: fakeReaderIndex{newest: at(9)}, Asks: &fakeAskStore{saved: []entities.Ask{{CreatedAt: at(8)}}}, Clock: fakeReaderClock{now: at(10)}}
+
+	if _, err := uc.Activate(context.Background(), entities.ReaderScopeSources); err != nil {
+		t.Fatalf("activate: %v", err)
+	}
+	if !store.state.AsksSeenAt.Equal(at(5)) {
+		t.Fatalf("asks moved to %v", store.state.AsksSeenAt)
 	}
 }
