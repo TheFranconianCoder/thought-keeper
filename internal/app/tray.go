@@ -11,7 +11,12 @@ import (
 // runTray shows the tray icon and blocks on the platform message loop. It returns
 // when the tray is removed (Quit, or the quit channel closes).
 func (a *App) runTray() {
-	t := systray.New()
+	t, err := systray.New(&systray.Options{ID: "thought-keeper"})
+	if err != nil {
+		a.log.Warn("tray unavailable; serving without a tray", "err", err)
+		<-a.quit
+		return
+	}
 
 	menu := systray.NewMenu()
 	menu.Add("Open Thought Keeper", func() { a.openURL() })
