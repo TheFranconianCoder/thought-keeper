@@ -19,6 +19,7 @@ type AskAutomation struct {
 // AskSummary is one saved Ask in the list (the answer is read when it is opened).
 type AskSummary struct {
 	ID         string         `json:"id"`
+	Title      string         `json:"title,omitempty"`
 	Question   string         `json:"question"`
 	Tags       []string       `json:"tags,omitempty"`
 	Source     string         `json:"source,omitempty"`
@@ -30,6 +31,7 @@ type AskSummary struct {
 // Ask is one saved question and its answer.
 type Ask struct {
 	ID         string         `json:"id"`
+	Title      string         `json:"title,omitempty"`
 	Question   string         `json:"question"`
 	Answer     string         `json:"answer"`
 	Tags       []string       `json:"tags,omitempty"`
@@ -68,7 +70,7 @@ func AskAutomationFrom(in *partialentities.PartialAskAutomation) *AskAutomation 
 // AskSummaryFromUseCase maps one saved query's row.
 func AskSummaryFromUseCase(a partialentities.PartialAsk) AskSummary {
 	return AskSummary{
-		ID: a.ID.String(), Question: a.Question, Tags: a.Tags, Source: a.Source,
+		ID: a.ID.String(), Title: a.Title, Question: a.Question, Tags: a.Tags, Source: a.Source,
 		Automation: AskAutomationFrom(a.Automation),
 		CreatedAt:  askInstant(a.CreatedAt), UpdatedAt: askInstant(a.UpdatedAt),
 	}
@@ -77,9 +79,9 @@ func AskSummaryFromUseCase(a partialentities.PartialAsk) AskSummary {
 // AskFromUseCase maps one saved query and its answer.
 func AskFromUseCase(a partialentities.PartialAsk) Ask {
 	return Ask{
-		ID: a.ID.String(), Question: a.Question, Answer: a.Answer, Tags: a.Tags, Source: a.Source,
-		Automation: AskAutomationFrom(a.Automation),
-		CreatedAt:  askInstant(a.CreatedAt), UpdatedAt: askInstant(a.UpdatedAt),
+		ID: a.ID.String(), Title: a.Title, Question: a.Question, Answer: a.Answer, Tags: a.Tags,
+		Source: a.Source, Automation: AskAutomationFrom(a.Automation),
+		CreatedAt: askInstant(a.CreatedAt), UpdatedAt: askInstant(a.UpdatedAt),
 	}
 }
 
@@ -92,7 +94,7 @@ func AskUnseenFromUseCase(in usecases.AskUnseen) AskUnseen {
 	}
 	for _, a := range in.Asks {
 		out.Asks = append(out.Asks, AskSummary{
-			ID: a.ID.String(), Question: a.Question,
+			ID: a.ID.String(), Title: a.Title, Question: a.Question,
 			Automation: AskAutomationFrom(a.Automation),
 			// The unseen row carries no edit instant; its creation is its last write, so the wire
 			// contract's required updated_at is never empty.

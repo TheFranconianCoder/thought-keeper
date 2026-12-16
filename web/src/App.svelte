@@ -35,9 +35,9 @@
   import { sources } from './lib/stores/sources.svelte';
   import { system } from './lib/stores/system.svelte';
   import { wiki } from './lib/stores/wiki.svelte';
-  import { asks } from './lib/stores/asks.svelte';
+  import { asks, askDisplayTitle } from './lib/stores/asks.svelte';
   import { initTheme } from './lib/theme.svelte';
-  import { markSourceOpened, newSources } from './lib/new-sources.svelte';
+  import { askSeen } from './lib/ask-seen.svelte';
   import { startUpdateWatch } from './lib/update.svelte';
   import { ui } from './lib/ui.svelte';
 
@@ -58,7 +58,7 @@
     if (route.view === 'claims' && claims.selected) return claims.selected.claim;
     if (route.view === 'source' && sources.selected) return sources.selected.title;
     if (route.view === 'wiki' && wiki.selected) return wiki.selected.title;
-    if (route.view === 'ask' && asks.selected) return asks.selected.question;
+    if (route.view === 'ask' && asks.selected) return askDisplayTitle(asks.selected);
     return viewLabel(route.view);
   });
 
@@ -76,15 +76,6 @@
     // to the history entry that is now current.
     void router.current.key;
     void tick().then(() => restoreScroll());
-  });
-
-  $effect(() => {
-    // Opening a source is the reader's answer for that one row: its own "new" mark drops at once,
-    // whichever way the page was reached (a row, a citation, a deep link, back). The shared watermark
-    // is not touched: Start and Sources still acknowledge the whole batch.
-    const route = router.current;
-    if (route.view !== 'source' || !route.id) return;
-    untrack(() => markSourceOpened(route.id));
   });
 
   onMount(() => {
@@ -120,9 +111,9 @@
         window.close();
       },
       () => {
-        // Only the window that won the election may acknowledge the batch; a duplicate that is
-        // about to close must not consume the reader's arrivals.
-        newSources.primary = true;
+        // Only the window that won the election may acknowledge the answer batch; a duplicate that
+        // is about to close must not consume the reader's unseen answers.
+        askSeen.primary = true;
       },
     );
 

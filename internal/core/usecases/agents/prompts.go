@@ -266,6 +266,43 @@ func QueryUser(question string, languages []string, now time.Time) string {
 	return b.String()
 }
 
+// AskTitleSystem is the role that titles one saved Ask. The answer is the subject; the question is
+// context that resolves pronouns and omitted objects, never the title to copy.
+const AskTitleSystem = `You title one saved answer in a personal knowledge base.
+You get the ANSWER and, as context only, the QUESTION that prompted it.
+
+Write one short title that states what the ANSWER establishes, not what was asked. The question
+only resolves references such as "it", "that" or an omitted object; do not copy the question or
+turn it into a question yourself.
+
+Rules:
+- Plain text on one line, no Markdown, no quotes and no trailing period.
+- Use the language of the ANSWER. Keep proper names in their original script.
+- Aim for 3 to 10 words and never exceed 15 words.
+- Return only the title, with no label and no explanation.`
+
+// AskTitleUser hands the answer and its question context to the title model. The answer is clipped
+// to keep one title call small; the opening already states the result.
+func AskTitleUser(question, answer string) string {
+	var b strings.Builder
+	b.WriteString("Question (context only):\n")
+	b.WriteString(clipRunes(strings.TrimSpace(question), 1000))
+	b.WriteString("\n\nAnswer:\n")
+	b.WriteString(clipRunes(strings.TrimSpace(answer), 6000))
+	return b.String()
+}
+
+func clipRunes(s string, limit int) string {
+	if limit <= 0 {
+		return ""
+	}
+	runes := []rune(s)
+	if len(runes) <= limit {
+		return s
+	}
+	return string(runes[:limit])
+}
+
 // VocabularyCurateSystem is the role for a vocabulary curation: one judgement about names,
 // with the evidence in hand.
 const VocabularyCurateSystem = `You curate the NAME vocabulary of a knowledge base. You get the names ` +

@@ -153,7 +153,6 @@ func New(deps Deps, web http.Handler) http.Handler {
 		r.Get("/sources/facets", deps.Sources.ListFacets)
 		// The Start statistic: the batch behind one instant, counted by source and named by the MAIN
 		// source that owns it. Static, like the facets.
-		r.Get("/sources/activity", deps.Sources.ListActivity)
 		// Whether the URLs a page links to already ARE sources: the read behind rewriting a wiki
 		// page's or a sitemap's links to the vault's own pages. Static, like the facets.
 		r.Get("/sources/resolve", deps.Sources.ResolveLinks)
@@ -248,6 +247,8 @@ func New(deps Deps, web http.Handler) http.Handler {
 		// The unseen answer batch: static, so it is registered before the {id} route.
 		r.Get("/asks/unseen", deps.Asks.Unseen)
 		r.Get("/asks/{id}", deps.Asks.GetOne)
+		// Derive and store the title of an older answer that has none; idempotent.
+		r.Post("/asks/{id}/title", deps.Asks.EnsureTitle)
 		r.Delete("/asks/{id}", deps.Asks.DeleteOne)
 
 		// The reader's standing questions. The definition is a record write, not a pipeline step, so
@@ -265,10 +266,9 @@ func New(deps Deps, web http.Handler) http.Handler {
 		r.Get("/commands/{id}", deps.Commands.GetOne)
 		r.Delete("/commands/{id}", deps.Commands.DeleteOne)
 
-		// The reader's shared seen instants, one per batch. Opening the Sources list settles
-		// `sources_seen_at`, opening the Ask list `asks_seen_at`; the record is app state, not a
-		// pipeline write, so it takes no gate. The repair guard still applies: both instants move to
-		// the index's newest arrival or answer.
+		// The reader's shared Ask seen instant. Opening the Ask list settles `asks_seen_at`; the
+		// record is app state, not a pipeline write, so it takes no gate. The repair guard still
+		// applies: the instant moves to the newest stored answer.
 		r.Get("/reader", deps.Reader.Get)
 		r.Post("/reader/active", deps.Reader.Activate)
 

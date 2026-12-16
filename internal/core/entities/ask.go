@@ -10,7 +10,11 @@ import (
 // not a page: it lives in the vault's asks/ directory and is written automatically when a query
 // succeeds. The ID is the query run's ID, so a saved answer can always be traced back to the run.
 type Ask struct {
-	ID       ulid.ULID
+	ID ulid.ULID
+	// Title is derived once from the answer and stored with the record. Empty means no title has
+	// been derived yet; the UI falls back to the question. It is metadata: rewriting it never
+	// moves UpdatedAt.
+	Title    string
 	Question string
 	Answer   string
 	// Tags are automatic labels derived from the answer's cited claim topics (or, without

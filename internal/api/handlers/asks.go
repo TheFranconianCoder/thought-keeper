@@ -19,6 +19,7 @@ type AskHandler struct {
 	Lister       usecases.AskLister
 	Getter       usecases.AskGetter
 	Deleter      usecases.AskDeleter
+	TitleEnsurer usecases.AskTitleEnsurer
 	UnseenLister usecases.AskUnseenLister
 }
 
@@ -71,6 +72,26 @@ func (h AskHandler) GetOne(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a, err := h.Getter(r.Context(), id)
+	if err != nil {
+		payloads.WriteError(w, err)
+		return
+	}
+	payloads.WriteJSON(w, http.StatusOK, payloads.AskFromUseCase(a))
+}
+
+// EnsureTitle serves POST /api/v1/asks/{id}/title: derive and store the title of an older answer
+// that has none. It is idempotent and answers the current Ask; the answer is never changed.
+func (h AskHandler) EnsureTitle(w http.ResponseWriter, r *http.Request) {
+	if h.TitleEnsurer == nil {
+		payloads.WriteError(w, types.ErrNotFound)
+		return
+	}
+	id, err := ulid.ParseStrict(chi.URLParam(r, "id"))
+	if err != nil {
+		payloads.WriteError(w, types.New("invalid_id", "id must be a 26-character ULID", types.ErrInvalidID))
+		return
+	}
+	a, err := h.TitleEnsurer(r.Context(), id)
 	if err != nil {
 		payloads.WriteError(w, err)
 		return

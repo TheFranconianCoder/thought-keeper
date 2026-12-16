@@ -82,7 +82,11 @@ export function clockTime(iso?: string): string {
   if (!iso) return '';
   const parsed = Date.parse(iso);
   if (Number.isNaN(parsed)) return iso;
-  return new Date(parsed).toLocaleTimeString(i18n.locale, { hour: '2-digit', minute: '2-digit' });
+  return new Date(parsed).toLocaleTimeString(i18n.locale, {
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  });
 }
 
 /** dateTime is an absolute instant with its time: "18 Nov 2026, 09:12" in English. The change

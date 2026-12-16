@@ -4,7 +4,7 @@ import type { AskSummary, AskUnseen, Run, SavedAsk } from '../api/types';
 import { askPath, askSourcePath, navigate, router } from '../router.svelte';
 import { firstLine } from '../format';
 import { t } from '../i18n/index.svelte';
-import { newSources } from '../new-sources.svelte';
+import { askSeen } from '../ask-seen.svelte';
 
 const RUN_POLL_MS = 900;
 const RUN_TIMEOUT_MS = 5 * 60_000;
@@ -56,6 +56,7 @@ class AsksStore {
   private detailSeq = 0;
   private localSeq = 0;
   private finishing = new Set<string>();
+  private titleEnsuring = new Set<string>();
 
   /** busy is true while at least one question is being answered. */
   get busy(): boolean {
@@ -78,12 +79,12 @@ class AsksStore {
     }
   }
 
-  /** loadRecent reads only the questions the Start lens shows. A failed read leaves the last three
-   *  in place: the box still asks, and the list is not the point. */
+  /** loadRecent reads only the latest eight asks the Start lens lists. A failed read leaves the
+   *  previous list in place: the box still asks. */
   async loadRecent(): Promise<void> {
     try {
-      const result = await api.asks(3);
-      this.recent = result.asks ?? [];
+      const result = await api.asks(8);
+      this.recent = (result.asks ?? []).slice(0, 8);
       this.recentLoaded = true;
     } catch {
       /* the front door stays as it was */
@@ -93,7 +94,7 @@ class AsksStore {
   /** refreshUnseen re-reads the answer batch against the Ask watermark. An empty baseline means the
    *  vault has not been acknowledged yet, so nothing is unseen. */
   async refreshUnseen(): Promise<void> {
-    const since = newSources.asks.since;
+    const since = askSeen.asks.since;
     if (!since) {
       this.unseen = null;
       return;
@@ -118,6 +119,9 @@ class AsksStore {
       if (seq !== this.detailSeq || this.selectedId !== id) return;
       this.selected = ask;
       this.detailError = '';
+      // An older answer without a stored title keeps the question visible while the title is
+      // derived once in the background.
+      if (!ask.title?.trim()) void this.ensureTitle(id);
     } catch (error) {
       if (seq !== this.detailSeq || this.selectedId !== id) return;
       this.selected = null;
@@ -125,6 +129,36 @@ class AsksStore {
     } finally {
       if (seq === this.detailSeq) this.detailLoading = false;
     }
+  }
+
+  /** ensureTitle backfills a missing title from the stored answer. The answer stays visible; on
+   *  success the title replaces the question as the displayed title everywhere the Ask appears. */
+  async ensureTitle(id: string): Promise<void> {
+    if (!id || this.titleEnsuring.has(id)) return;
+    const current = this.selected?.id === id ? this.selected : this.items.find((ask) => ask.id === id);
+    if (current?.title?.trim()) return;
+    this.titleEnsuring.add(id);
+    try {
+      const updated = await api.ensureAskTitle(id);
+      const title = updated.title?.trim() ?? '';
+      if (title) this.applyTitle(id, title);
+    } catch {
+      /* the question remains the title; the next open tries again */
+    } finally {
+      this.titleEnsuring.delete(id);
+    }
+  }
+
+  private applyTitle(id: string, title: string): void {
+    this.items = this.items.map((ask) => (ask.id === id ? { ...ask, title } : ask));
+    this.recent = this.recent.map((ask) => (ask.id === id ? { ...ask, title } : ask));
+    if (this.unseen) {
+      this.unseen = {
+        ...this.unseen,
+        asks: this.unseen.asks.map((ask) => (ask.id === id ? { ...ask, title } : ask)),
+      };
+    }
+    if (this.selected?.id === id) this.selected = { ...this.selected, title };
   }
 
   clearSelection(): void {
@@ -283,6 +317,12 @@ class AsksStore {
     if (this.selectedId) await this.open(this.selectedId);
     await this.refreshUnseen();
   }
+}
+
+/** askDisplayTitle is the one rule for what an Ask row or head shows: its derived title, or the
+ *  question while no title exists. */
+export function askDisplayTitle(ask: { title?: string; question: string }): string {
+  return ask.title?.trim() || ask.question;
 }
 
 export const asks = new AsksStore();

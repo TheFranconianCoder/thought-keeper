@@ -2,7 +2,8 @@
 
 ## Status
 
-Accepted (2026-12-11)
+Accepted (2026-12-11). Superseded in part by
+[0019](0019-only-ask-keeps-an-unseen-batch.md): only the Ask batch keeps an unseen watermark.
 
 ## Context
 

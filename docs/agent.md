@@ -197,6 +197,13 @@ question, widens it, narrows it or turns it into a rolling phrase. A scheduled a
 ordinary Ask: the same tools, the same citations, and the saved record carries the rule's slug and
 the window (ADR 0017).
 
+After the answer, a **separate short title call** derives the saved Ask's title from the answer; the
+question is passed only as context for references and never copied as the title. The title is plain
+text in the answer's language, stored once with the record, and its tokens count toward the query
+run. A failed title call does not fail the Ask: the answer is saved without a title and the UI
+shows the question until the title is derived on a later open. Ask is an interactive read, so this
+call is never held by derivation windows.
+
 The answer cites **claims** as `[[claim:<id>|short claim text]]` and a **source's overview** as
 `[[source:<hash>|<source title>]]`. A claim citation supports a precise statement; a source citation
 supports a statement taken from that source's overview. Clusters, pages and chapters are never
@@ -216,7 +223,8 @@ citations.
   set is only a search hint. A source title or proper noun in another script stays in that script and
   never decides the answer's language. A German question that names a Chinese source is answered in
   German.
-- Every successful query writes an Ask record to `asks/<run-id>.md`. There is no filing step.
+- Every successful query writes an Ask record to `asks/<run-id>.md`, with its answer-derived title
+  when the title call succeeds. There is no filing step.
 
 ## 4.1 Command: one utterance → one GUI state
 

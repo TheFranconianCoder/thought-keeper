@@ -693,6 +693,15 @@ func (uc Query) ask(ctx context.Context, runID ulid.ULID, question, sourceHash s
 	// The saved file must already contain ordinary Markdown links; the [[claim:...]] and
 	// [[source:...]] syntax is only the model's intermediate citation form. //nolint:errcheck // the run row is an audit trail; the work already ended
 	answer := coremarkdown.NormalizeAskAnswer(res.Content)
+	titleUsage := askTitleUsage{}
+	if uc.Asks != nil {
+		// The title is derived once from the finished answer. A failed title call never loses the
+		// answer: the record is written without a title and the UI falls back to the question.
+		titleUsage = deriveAskTitle(ctx, uc.Gateway, uc.Model, question, answer, uc.Log)
+		run.PromptTokens += titleUsage.PromptTokens
+		run.CompletionTokens += titleUsage.CompletionTokens
+		run.TotalTokens += titleUsage.TotalTokens
+	}
 	run.Answer = answer
 	_ = uc.Runs.FinishRun(ctx, run) //nolint:errcheck // the run row is an audit trail; the work already ended
 	// EVERY successful Ask is saved; there is no separate "file" action any more. The run id is the
@@ -700,7 +709,8 @@ func (uc Query) ask(ctx context.Context, runID ulid.ULID, question, sourceHash s
 	if uc.Asks != nil {
 		now := uc.Clock.Now()
 		ask := entities.Ask{
-			ID: runID, Question: question, Answer: answer, Tags: AskTags(ctx, question, answer, uc.Atoms, uc.Index),
+			ID: runID, Title: titleUsage.Title, Question: question, Answer: answer,
+			Tags:   AskTags(ctx, question, answer, uc.Atoms, uc.Index),
 			Source: scope, CreatedAt: now, UpdatedAt: now,
 		}
 		if automation != nil {
@@ -712,7 +722,11 @@ func (uc Query) ask(ctx context.Context, runID ulid.ULID, question, sourceHash s
 			uc.Log.Warn("ask: could not save the question/answer", "run", runID, "err", err)
 		}
 	}
-	return QueryResult{Answer: answer, Iterations: res.Iterations, TotalTokens: res.Usage.TotalTokens, Truncated: res.Truncated}, nil
+	return QueryResult{
+		Answer: answer, Iterations: res.Iterations,
+		TotalTokens: res.Usage.TotalTokens + titleUsage.TotalTokens,
+		Truncated:   res.Truncated,
+	}, nil
 }
 
 // searchExcerpts is how many of a search's hits carry their text, and how much of it: enough to

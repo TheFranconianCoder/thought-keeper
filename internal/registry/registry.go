@@ -167,7 +167,7 @@ func Build(
 	searchRepo := sqlc.NewSearchRepository(db, persistence.HasFTS5(db))
 	commandStore := commands.New(cfg.CommandsDir())
 	clock := gateways.SystemClock{}
-	readerState := &usecases.Reader{Store: reader.New(cfg.ReaderDir()), Index: index, Asks: askStore, Clock: clock}
+	readerState := &usecases.Reader{Store: reader.New(cfg.ReaderDir()), Asks: askStore, Clock: clock}
 	runner := gateways.ExecRunner{}
 	pdfAvailable := runner.Available(cfg.PDF.TextTool)
 	ocrAvailable := runner.Available(cfg.OCR.Rasterizer) && runner.Available(cfg.OCR.Tesseract)
@@ -456,6 +456,9 @@ func Build(
 		// The assistant reads an utterance, it does not write the vault; a wrong key must not take
 		// the deterministic parser with it. It is an interactive read, so it keeps the raw gateway.
 		query.Gateway = reasonGW
+		// Backfilling an old ask's title is part of the interactive Ask experience, never gated.
+		asks.Gateway = reasonGW
+		asks.Model = cfg.OpenAI.ModelReason
 	}
 	hasAtoms, withoutAtoms, openParts, withoutTree := sources, sources, sources, sources
 
@@ -467,7 +470,7 @@ func Build(
 		Cluster:      handlers.ClusterHandler{Runs: clusterQueue},
 		Reconcile:    handlers.ReconcileHandler{Runs: reconciler},
 		Sources: handlers.SourcesHandler{
-			Lister: sources.List, Counter: sources.Count, Facets: sources.Facets, Activity: sources.Activity,
+			Lister: sources.List, Counter: sources.Count, Facets: sources.Facets,
 			ChildLister: sources.Children,
 			Queue:       sources.ReadLaterCounts,
 			TagSetter:   sources.Tag,
@@ -519,7 +522,10 @@ func Build(
 			State: readerState.State, Activator: readerState.Activate, Notifier: hub,
 		},
 		Search: handlers.SearchHandler{Search: query.Search},
-		Asks:   handlers.AskHandler{Lister: asks.List, Getter: asks.Get, Deleter: asks.Delete, UnseenLister: asks.Unseen},
+		Asks: handlers.AskHandler{
+			Lister: asks.List, Getter: asks.Get, Deleter: asks.Delete,
+			TitleEnsurer: asks.EnsureTitle, UnseenLister: asks.Unseen,
+		},
 		Automations: handlers.AutomationHandler{
 			Lister: automationsUC.List, Saver: automationsUC.Save,
 			Deleter: automationsUC.Delete, Runner: automationRun, Notifier: hub,

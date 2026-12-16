@@ -480,21 +480,6 @@ func decodeSourceTags(raw string) []string {
 	return tags
 }
 
-// MaxSourceActivityAt is the newest activity in the vault, in Unix milliseconds (zero for an empty
-// vault): the last real content change of a page, otherwise the arrival — the same instant the
-// Sources list orders by. A reader watermark advances to it, which keeps both sides of "new" and of
-// "updated" on the same clock: the instants the index stores.
-func (r *SourceRepository) MaxSourceActivityAt(ctx context.Context) (time.Time, error) {
-	ms, err := r.q.MaxSourceActivityAt(ctx)
-	if err != nil {
-		return time.Time{}, fmt.Errorf("max source activity: %w", err)
-	}
-	if ms <= 0 {
-		return time.Time{}, nil
-	}
-	return time.UnixMilli(ms).UTC(), nil
-}
-
 // CountSources is how many sources the FILTERED list has in total, so a page knows whether it is
 // the whole list and a windowed scroller knows its full height.
 func (r *SourceRepository) CountSources(ctx context.Context, filter entities.SourceFilter) (int, error) {
@@ -521,40 +506,6 @@ func (r *SourceRepository) CountSources(ctx context.Context, filter entities.Sou
 		return 0, fmt.Errorf("count sources: %w", err)
 	}
 	return int(n), nil
-}
-
-// CountSourceActivityRoots is how many MAIN sources a Start batch touches: the feed, sitemap or
-// listing that owns each matching source, counted once. A child whose owner is not in the index is
-// its own root. The batch is the two activity windows of the filter.
-func (r *SourceRepository) CountSourceActivityRoots(ctx context.Context, filter entities.SourceFilter) (int, error) {
-	n, err := r.q.CountSourceActivityRoots(ctx, dal.CountSourceActivityRootsParams{
-		ArrivedSince: millisOrZero(filter.ArrivedSince),
-		ChangedSince: millisOrZero(filter.ChangedSince),
-	})
-	if err != nil {
-		return 0, fmt.Errorf("count activity roots: %w", err)
-	}
-	return int(n), nil
-}
-
-// ListSourceActivityRoots returns those main sources, most recently active first.
-func (r *SourceRepository) ListSourceActivityRoots(ctx context.Context, filter entities.SourceFilter, limit int) ([]entities.Source, error) {
-	if limit <= 0 {
-		limit = 24
-	}
-	rows, err := r.q.ListSourceActivityRoots(ctx, dal.ListSourceActivityRootsParams{
-		ArrivedSince: millisOrZero(filter.ArrivedSince),
-		ChangedSince: millisOrZero(filter.ChangedSince),
-		Lim:          int64(limit),
-	})
-	if err != nil {
-		return nil, fmt.Errorf("list activity roots: %w", err)
-	}
-	out := make([]entities.Source, 0, len(rows))
-	for _, row := range rows {
-		out = append(out, toEntity(row))
-	}
-	return out, nil
 }
 
 // millisOrZero turns an optional instant into the sentinel the generated query expects: 0 means

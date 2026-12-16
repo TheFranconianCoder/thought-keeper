@@ -1,11 +1,9 @@
-// Package reader persists the reader's seen watermarks in the vault: one record, not one per
-// client. There is ONE instant per batch: the sources the reader has not read yet (the arrivals and
-// the page content changes since the Sources list was last opened) and the finished answers the Ask
-// list has not been opened on yet. The Start lens summarizes both batches.
+// Package reader persists the reader's Ask seen watermark in the vault: one record, not one per
+// client. It holds the instant of the finished answers the Ask list has not been opened on yet.
 //
 // The file is app state, hidden with the rest of .thought-keeper/ and git-ignored: an acknowledgment
-// rewrites it whenever something new arrived, and versioning that churn would bury the knowledge. It
-// is NOT derived — reindex and rebuild-trees leave it alone, because no source can tell when the
+// rewrites it whenever a new answer arrived, and versioning that churn would bury the knowledge. It
+// is NOT derived — reindex and rebuild-trees leave it alone, because no answer can tell when the
 // reader last looked.
 package reader
 
@@ -27,7 +25,7 @@ import (
 // File is the record's name inside the reader-state directory.
 const File = "seen.md"
 
-// Store reads and writes the seen watermarks of one vault.
+// Store reads and writes the seen watermark of one vault.
 type Store struct {
 	root string
 	mu   sync.Mutex
@@ -40,35 +38,19 @@ func New(root string) *Store { return &Store{root: root} }
 func (s *Store) Path() string { return filepath.Join(s.root, File) }
 
 type frontmatter struct {
-	// SourcesSeenAt is the source batch's watermark: the instant opening the Sources list
-	// acknowledged.
-	SourcesSeenAt string `yaml:"sources_seen_at"`
 	// AsksSeenAt is the answer batch's watermark: the instant opening the Ask list acknowledged.
 	AsksSeenAt string `yaml:"asks_seen_at"`
-	// SeenAt is the single watermark of a record that predates the split. It seeds the SOURCE batch
-	// on read and is dropped by the next write, as is the retired start_seen_at line (an unknown key,
-	// so it never reaches the state). It never seeds the answer batch: the two batches are distinct,
-	// and a legacy source instant says nothing about finished answers.
-	SeenAt string `yaml:"seen_at"`
 }
 
-// Read returns both watermarks. A malformed field is treated as absent: one damaged line of app
-// state must not hide the vault, and the next acknowledgment rewrites it.
+// Read returns the Ask watermark. A malformed field is treated as absent: one damaged line of app
+// state must not hide the vault, and the next acknowledgment rewrites it. Legacy keys such as
+// sources_seen_at are ignored and disappear on the next write.
 func (s *Store) Read(_ context.Context) (entities.ReaderState, error) {
 	fm, err := s.readRecord()
 	if err != nil {
 		return entities.ReaderState{}, err
 	}
-	state := entities.ReaderState{AsksSeenAt: parseInstant(fm.AsksSeenAt)}
-	if at := parseInstant(fm.SourcesSeenAt); !at.IsZero() {
-		state.SourcesSeenAt = at
-	} else {
-		// A record written before the two watermarks existed carries one instant; it was
-		// acknowledged by both source lenses alike, and the source batch's baseline has not moved
-		// since. The answer batch stays zero: it was never part of that record.
-		state.SourcesSeenAt = parseInstant(fm.SeenAt)
-	}
-	return state, nil
+	return entities.ReaderState{AsksSeenAt: parseInstant(fm.AsksSeenAt)}, nil
 }
 
 // readRecord returns the record as STORED.
@@ -93,36 +75,15 @@ func (s *Store) readRecord() (frontmatter, error) {
 	return fm, nil
 }
 
-// WriteSeen stores the SOURCE watermark one acknowledgment settled, atomically (temp file → rename),
-// and drops the keys older records carried. The answer batch is untouched.
-func (s *Store) WriteSeen(_ context.Context, at time.Time) error {
-	if at.IsZero() {
-		return fmt.Errorf("reader: a seen watermark needs an instant")
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	fm, err := s.readRecord()
-	if err != nil {
-		return err
-	}
-	fm.SourcesSeenAt = instant(at)
-	fm.SeenAt = ""
-	return s.write(fm)
-}
-
-// WriteAsksSeen stores the ANSWER watermark one acknowledgment settled. The source batch is
-// untouched.
+// WriteAsksSeen stores the ANSWER watermark one acknowledgment settled, atomically (temp file →
+// rename). Legacy source keys are dropped.
 func (s *Store) WriteAsksSeen(_ context.Context, at time.Time) error {
 	if at.IsZero() {
 		return fmt.Errorf("reader: a seen watermark needs an instant")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	fm, err := s.readRecord()
-	if err != nil {
-		return err
-	}
-	fm.AsksSeenAt = instant(at)
+	fm := frontmatter{AsksSeenAt: instant(at)}
 	return s.write(fm)
 }
 
@@ -163,12 +124,6 @@ func instant(at time.Time) string { return at.UTC().Format(time.RFC3339Nano) }
 func encode(fm frontmatter) []byte {
 	var b strings.Builder
 	b.WriteString("---\n")
-	if fm.SeenAt != "" {
-		b.WriteString("seen_at: " + fm.SeenAt + "\n")
-	}
-	if fm.SourcesSeenAt != "" {
-		b.WriteString("sources_seen_at: " + fm.SourcesSeenAt + "\n")
-	}
 	if fm.AsksSeenAt != "" {
 		b.WriteString("asks_seen_at: " + fm.AsksSeenAt + "\n")
 	}

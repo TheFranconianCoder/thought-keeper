@@ -17,10 +17,7 @@
   import { scrollFade } from '../../lib/scroll-fade';
   import { rememberSourcesTop } from '../../lib/sources-scroll';
   import { interestChipSlugs, statusLabel } from '../../lib/source-state';
-  import { activateSources, isSourceNew, isSourceUpdated, newSources } from '../../lib/new-sources.svelte';
   import { tooltip } from '../../lib/tooltip.svelte';
-  import NewTag from '../sources/NewTag.svelte';
-  import UpdatedTag from '../sources/UpdatedTag.svelte';
   import CloudMore from '../ui/CloudMore.svelte';
   import EmptyState from '../ui/EmptyState.svelte';
   import Icon from '../ui/Icon.svelte';
@@ -175,14 +172,6 @@
     if (router.current.view !== 'sources') return;
     if (!sourceWindow.facetsLoaded) untrack(() => void sourceWindow.loadFacets());
     if (!interests.loaded) untrack(() => void interests.load());
-  });
-
-  $effect(() => {
-    if (router.current.view !== 'sources') return;
-    // The list is the one lens that acknowledges: opening the front door only summarizes the batch
-    // and must leave the marks alone until the reader actually visits the list. A wake on a claim or
-    // a source page acknowledges nothing either.
-    if (newSources.primary && newSources.active && newSources.sources.ack === 'idle') void activateSources();
   });
 
   function toggleParam(key: string): void {
@@ -467,9 +456,7 @@
           {#if source}
             {@const live = sources.progress[source.hash]}
             {@const rowTagInfo = rowTags(source)}
-            {@const fresh = isSourceNew(source)}
-            {@const updated = isSourceUpdated(source)}
-            <div class="source-row" class:is-new={fresh} class:is-updated={!fresh && updated}>
+            <div class="source-row">
               <button
                 class="source-open"
                 use:tooltip={statusLabel(source, live)}
@@ -479,8 +466,6 @@
 
                 <div class="source-main">
                   <div class="source-title">
-                    {#if fresh}<NewTag />{/if}
-                    {#if !fresh && updated}<UpdatedTag />{/if}
                     {#if source.attached}
                       <span
                         class="tag tag--attached"
@@ -627,17 +612,6 @@
   .source-row:hover,
   .source-row:focus-within {
     background: var(--bg-hover);
-  }
-
-  /* The tag says "new"; the accent line is what makes the row findable while scrolling. */
-  .source-row.is-new {
-    box-shadow: inset 2px 0 0 var(--accent);
-  }
-
-  /* A changed page uses its own color: the row rose because its content changed, not because it
-     arrived. A new arrival wins the accent when both are true. */
-  .source-row.is-updated {
-    box-shadow: inset 2px 0 0 var(--info);
   }
 
   .source-row--skeleton {

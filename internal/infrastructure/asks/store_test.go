@@ -136,3 +136,54 @@ func TestNewestCreatedSkipsAMalformedFile(t *testing.T) {
 		t.Fatalf("newest = %v, want %v", newest, at)
 	}
 }
+
+// TestSetTitlePreservesUpdatedAtAndIsIdempotent: a derived title is metadata, so it never moves
+// the edit instant, and the first title wins.
+func TestSetTitlePreservesUpdatedAtAndIsIdempotent(t *testing.T) {
+	ctx := context.Background()
+	s := New(t.TempDir())
+	created := time.Date(2026, 12, 11, 8, 0, 0, 0, time.UTC)
+	updated := created.Add(2 * time.Minute)
+	a := entities.Ask{ID: ulid.Make(), Question: "What is caching?", Answer: "A cached result.", CreatedAt: created, UpdatedAt: updated}
+	if err := s.Write(ctx, a); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	got, err := s.SetTitle(ctx, a.ID, "Caching stores computed results")
+	if err != nil {
+		t.Fatalf("set title: %v", err)
+	}
+	if got.Title != "Caching stores computed results" || !got.UpdatedAt.Equal(updated) {
+		t.Fatalf("after set = %+v", got)
+	}
+	again, err := s.SetTitle(ctx, a.ID, "Another title")
+	if err != nil {
+		t.Fatalf("second set: %v", err)
+	}
+	if again.Title != "Caching stores computed results" {
+		t.Fatalf("second title = %q, want the first", again.Title)
+	}
+	read, err := s.Get(ctx, a.ID)
+	if err != nil || read.Title != got.Title || !read.UpdatedAt.Equal(updated) {
+		t.Fatalf("read = %+v, %v", read, err)
+	}
+}
+
+// TestSetTitleDoesNotRecreateADeletedAsk: a title generated after a delete must not bring the
+// record back.
+func TestSetTitleDoesNotRecreateADeletedAsk(t *testing.T) {
+	ctx := context.Background()
+	s := New(t.TempDir())
+	a := entities.Ask{ID: ulid.Make(), Question: "q", Answer: "a", CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()}
+	if err := s.Write(ctx, a); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	if err := s.Delete(ctx, a.ID); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	if _, err := s.SetTitle(ctx, a.ID, "Title"); err == nil {
+		t.Fatal("SetTitle recreated a deleted ask")
+	}
+	if _, err := s.Get(ctx, a.ID); err == nil {
+		t.Fatal("deleted ask is readable again")
+	}
+}

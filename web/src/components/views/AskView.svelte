@@ -3,16 +3,16 @@
   import { untrack } from 'svelte';
   import { askAgain, deleteSavedAsk } from '../../lib/actions';
   import { api } from '../../lib/api';
-  import { relTime } from '../../lib/format';
+  import { clockTime, relTime, shortDate } from '../../lib/format';
   import { n, t } from '../../lib/i18n/index.svelte';
   import { askPath, navigate, previousRoute, router, sourcePath, withQuery } from '../../lib/router.svelte';
   import type { AskSummary } from '../../lib/api/types';
   import { rememberScroll } from '../../lib/scroll-memory';
   import { scrollFade } from '../../lib/scroll-fade';
   import { scrollTopTarget } from '../../lib/scroll-top.svelte';
-  import { asks, type PendingAsk } from '../../lib/stores/asks.svelte';
+  import { asks, askDisplayTitle, type PendingAsk } from '../../lib/stores/asks.svelte';
   import { automations } from '../../lib/stores/automations.svelte';
-  import { activateAsks, isAskNew, markAskOpened, newSources } from '../../lib/new-sources.svelte';
+  import { activateAsks, askSeen, isAskNew, markAskOpened } from '../../lib/ask-seen.svelte';
   import { openAutomations } from '../../lib/overlays';
   import { visibleCloud } from '../../lib/cloud';
   import { claims } from '../../lib/stores/claims.svelte';
@@ -110,7 +110,7 @@
     // after mount) retries the acknowledgment instead of leaving the rows marked.
     if (route.view !== 'ask') return;
     if (!route.id || wide) {
-      if (newSources.primary && newSources.active && newSources.asks.ack === 'idle') void activateAsks();
+      if (askSeen.primary && askSeen.active && askSeen.asks.ack === 'idle') void activateAsks();
     }
   });
 
@@ -293,13 +293,25 @@
             <div class="saved-row" class:active={selected?.id === row.ask.id} class:is-new={isAskNew(row.ask)}>
               <button class="saved-open" onclick={() => openSaved(row.ask.id)}>
                 {#if isAskNew(row.ask)}<span class="new-dot" aria-hidden="true"></span>{/if}
-                <Icon name="ask" size={15} />
+                {#if row.ask.automation}
+                  <time class="saved-when" datetime={row.ask.created_at}>
+                    <span>{shortDate(row.ask.created_at)}</span>
+                    <span>{clockTime(row.ask.created_at)}</span>
+                  </time>
+                {:else}
+                  <Icon name="ask" size={15} />
+                {/if}
                 <span class="saved-main">
-                  <span class="saved-question">{row.ask.question}</span>
+                  <span class="saved-question">{askDisplayTitle(row.ask)}</span>
                   <span class="saved-time">
-                    {relTime(row.ask.updated_at)}{#if row.ask.tags?.length} · {row.ask.tags.slice(0, 2).join(' / ')}{/if}
+                    {#if !row.ask.automation}
+                      {relTime(row.ask.updated_at)}{#if row.ask.tags?.length} · {/if}
+                    {/if}
+                    {#if row.ask.tags?.length}
+                      {row.ask.tags.slice(0, 2).join(' / ')}{#if row.ask.automation} · {/if}
+                    {/if}
                     {#if row.ask.automation}
-                      · <span class="saved-automation" use:tooltip={automationWindow(row.ask)}>
+                      <span class="saved-automation" use:tooltip={automationWindow(row.ask)}>
                         <Icon name="clock" size={10} /> {row.ask.automation.name}
                       </span>
                     {/if}
@@ -406,7 +418,10 @@
           <article class="answer">
             <header class="answer-head">
               <div class="kicker">{t('ask.kicker')}</div>
-              <h2>{selected.question}</h2>
+              <h2>{askDisplayTitle(selected)}</h2>
+              {#if selected.title?.trim()}
+                <p class="answer-question">{selected.question}</p>
+              {/if}
               {#if selected.tags?.length}
                 <div class="answer-tags">
                   {#each selected.tags as tag (tag)}
@@ -534,9 +549,9 @@
   }
 
   .saved-row {
+    position: relative;
     display: flex;
     align-items: center;
-    gap: 9px;
     width: 100%;
     padding: 10px 9px;
     border-bottom: 1px solid var(--line);
@@ -557,6 +572,7 @@
   .saved-open {
     display: flex;
     flex: 1;
+    width: 100%;
     min-width: 0;
     align-items: center;
     gap: 9px;
@@ -578,6 +594,26 @@
 
   .run-row--failed .run-mark :global(.ico) {
     color: var(--danger);
+  }
+
+  .saved-when {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    gap: 1px;
+    color: var(--faint);
+    font-size: 10.5px;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.3;
+    text-align: left;
+    white-space: nowrap;
+  }
+
+  .saved-when span:first-child {
+    color: var(--muted);
+    font-weight: 550;
   }
 
   .saved-main {
@@ -660,19 +696,38 @@
     text-overflow: ellipsis;
   }
 
+  /* The actions float above the row: they reserve no width while hidden, so the title runs to
+     the row's edge. The opaque group keeps the text underneath from showing through. */
   .saved-actions {
+    position: absolute;
+    top: 50%;
+    right: 8px;
     display: flex;
-    flex: none;
     align-items: center;
     gap: 1px;
+    padding: 2px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    background: var(--bg-elevated);
+    box-shadow: var(--shadow-1);
     opacity: 0;
-    transition: opacity 0.12s var(--ease);
+    visibility: hidden;
+    pointer-events: none;
+    transform: translateY(-50%) translateX(4px);
+    transition:
+      opacity 0.12s var(--ease),
+      transform 0.12s var(--ease),
+      visibility 0s linear 0.12s;
   }
 
   .saved-row:hover .saved-actions,
   .saved-row:focus-within .saved-actions,
   .saved-actions--shown {
     opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    transform: translateY(-50%);
+    transition-delay: 0s;
   }
 
   .saved-actions .icon-btn {
@@ -811,6 +866,13 @@
     font-weight: 600;
     line-height: 1.3;
     letter-spacing: -0.015em;
+  }
+
+  .answer-question {
+    margin: -4px 0 10px;
+    color: var(--muted);
+    font-size: 13px;
+    line-height: 1.5;
   }
 
   .answer-meta {

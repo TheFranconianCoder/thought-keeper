@@ -31,7 +31,25 @@ func (f *fakeAskStore) Write(_ context.Context, a entities.Ask) error {
 	return nil
 }
 
-func (f *fakeAskStore) Get(context.Context, ulid.ULID) (entities.Ask, error) {
+func (f *fakeAskStore) Get(_ context.Context, id ulid.ULID) (entities.Ask, error) {
+	for _, a := range f.saved {
+		if a.ID == id {
+			return a, nil
+		}
+	}
+	return entities.Ask{}, nil
+}
+
+func (f *fakeAskStore) SetTitle(_ context.Context, id ulid.ULID, title string) (entities.Ask, error) {
+	for i := range f.saved {
+		if f.saved[i].ID != id {
+			continue
+		}
+		if strings.TrimSpace(f.saved[i].Title) == "" {
+			f.saved[i].Title = title
+		}
+		return f.saved[i], nil
+	}
 	return entities.Ask{}, nil
 }
 
@@ -277,4 +295,64 @@ func (f *fakeScopedSearch) SearchInSource(_ context.Context, _ string, source st
 	f.scoped = true
 	f.scope = source
 	return f.hits, nil
+}
+
+// TestQueryStoresTheTitleDerivedFromTheAnswer: the title comes from the answer, is saved on the
+// record, and its tokens are part of the run.
+func TestQueryStoresTheTitleDerivedFromTheAnswer(t *testing.T) {
+	ctx := context.Background()
+	gw := &fakeGateway{responses: []interfaces.AgentResponse{
+		{Message: interfaces.AgentMessage{Role: "assistant", Content: "Caching stores a computed result."}, TotalTokens: 10},
+		{Message: interfaces.AgentMessage{Role: "assistant", Content: "Caching stores computed results"}, TotalTokens: 5},
+	}}
+	asks := &fakeAskStore{}
+	uc := usecases.Query{
+		Atoms: &fakeAtomRepo{}, Lexical: fakeSearch{}, Asks: asks, Runs: &fakeRunRepo{},
+		Gateway: gw, Model: "test", MaxIterations: 2, Clock: fixedClock{},
+	}
+	if _, err := uc.Ask(ctx, ulid.Make(), "What is caching?"); err != nil {
+		t.Fatalf("query: %v", err)
+	}
+	if len(asks.saved) != 1 || asks.saved[0].Title != "Caching stores computed results" {
+		t.Fatalf("saved asks = %+v, want the derived title", asks.saved)
+	}
+	if len(gw.requests) != 2 {
+		t.Fatalf("requests = %d, want answer plus title", len(gw.requests))
+	}
+	if !strings.Contains(gw.requests[1].Messages[0].Content, "title one saved answer") {
+		t.Fatalf("title system prompt = %q", gw.requests[1].Messages[0].Content)
+	}
+}
+
+// TestEnsureAskTitleBackfillsAnOlderAskOnce: an untitled answer gets its title on open, stays
+// otherwise unchanged, and a second call does not ask the model again.
+func TestEnsureAskTitleBackfillsAnOlderAskOnce(t *testing.T) {
+	ctx := context.Background()
+	id := ulid.Make()
+	updated := time.Date(2026, 12, 11, 8, 0, 0, 0, time.UTC)
+	store := &fakeAskStore{saved: []entities.Ask{{
+		ID: id, Question: "What is caching?", Answer: "Caching stores a computed result.",
+		UpdatedAt: updated, CreatedAt: updated,
+	}}}
+	gw := &fakeGateway{responses: []interfaces.AgentResponse{
+		{Message: interfaces.AgentMessage{Role: "assistant", Content: "Caching stores computed results"}},
+	}}
+	uc := usecases.Asks{Store: store, Gateway: gw, Model: "test"}
+
+	got, err := uc.EnsureTitle(ctx, id)
+	if err != nil {
+		t.Fatalf("ensure title: %v", err)
+	}
+	if got.Title != "Caching stores computed results" {
+		t.Fatalf("title = %q", got.Title)
+	}
+	if !store.saved[0].UpdatedAt.Equal(updated) {
+		t.Fatalf("updated_at moved to %v", store.saved[0].UpdatedAt)
+	}
+	if _, err := uc.EnsureTitle(ctx, id); err != nil {
+		t.Fatalf("second ensure: %v", err)
+	}
+	if len(gw.requests) != 1 {
+		t.Fatalf("requests = %d, want the title generated once", len(gw.requests))
+	}
 }

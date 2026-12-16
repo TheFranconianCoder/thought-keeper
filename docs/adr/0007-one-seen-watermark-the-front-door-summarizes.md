@@ -2,8 +2,8 @@
 
 Status: accepted, 2026-11-20. Supersedes
 [0001](0001-the-two-seen-watermarks-point-one-way.md). Extended by
-[0018](0018-one-seen-watermark-per-batch.md): one instant per batch — `sources_seen_at` for the
-source batch, `asks_seen_at` for the answer batch.
+[0018](0018-one-seen-watermark-per-batch.md): one instant per batch, and narrowed by
+[0019](0019-only-ask-keeps-an-unseen-batch.md) to the Ask answer batch (`asks_seen_at`).
 
 ## Context
 

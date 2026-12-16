@@ -218,23 +218,6 @@ export interface SourceList {
   queue?: QueueCounts;
 }
 
-/** SourceActivity is the Start statistic: what the front door's own watermark has not seen yet.
- *  `count` is the batch — a feed's five articles count five — `roots` is how many MAIN sources it
- *  touches, and `main` names a few of them: the feed, not its articles. */
-export interface SourceActivity {
-  new: SourceActivityGroup;
-  changed: SourceActivityGroup;
-}
-
-/** SourceActivityGroup is one half of the statistic. */
-export interface SourceActivityGroup {
-  /** The sources in the batch. */
-  count: number;
-  /** The MAIN sources (owners) the batch touches. `main` names at most a few of them. */
-  roots: number;
-  main?: Source[];
-}
-
 /** InterestShare is one rule's share of the read-later queue. The client knows the rule's name;
  *  a slug whose rule was deleted stays out of the line, like a queue row's label. */
 export interface InterestShare {
@@ -249,30 +232,21 @@ export interface QueueCounts {
   interests?: InterestShare[];
 }
 
-/** ReaderState is the vault's shared reader state: one instant per batch. `sources_seen_at` bounds
- *  the sources that arrived or changed (the Sources list settles it) and `asks_seen_at` the finished
- *  answers (the Ask list settles it). One record per vault, never per client; an absent instant means
- *  that batch has not been acknowledged yet. */
+/** ReaderState is the vault's shared Ask reader state: `asks_seen_at` bounds the finished answers
+ *  the Ask list has not been opened on yet. One record per vault, never per client; an absent
+ *  instant means the batch has not been acknowledged yet. */
 export interface ReaderState {
-  sources_seen_at?: string;
   asks_seen_at?: string;
 }
 
-/** ReaderActivation is the answer to a client that became active on a lens. `scope` echoes the lens;
- *  `since` is the baseline it marks from (absent on the vault's first acknowledgment, when nothing is
- *  new); `seen_at` is that batch's instant after the call. Opening a list moves its own instant; the
- *  front door answers it unchanged, because it only summarizes the batches the lists still mark. */
+/** ReaderActivation is the answer to the Ask list becoming active. `since` is the baseline it marks
+ *  from (absent on the vault's first acknowledgment, when nothing is unseen); `seen_at` is the
+ *  watermark after the call. */
 export interface ReaderActivation {
-  scope: ReaderScope;
   since?: string;
   seen_at: string;
   first?: boolean;
 }
-
-/** ReaderScope names the lens a client became active on. Each list settles its own batch: `sources`
- *  advances `sources_seen_at` and `asks` advances `asks_seen_at`; `start` is a summary that settles
- *  nothing. */
-export type ReaderScope = 'start' | 'sources' | 'asks';
 
 /** SourceLink is one URL a document links to that already IS a source: the vault's own page for it. */
 export interface SourceLink {
@@ -511,6 +485,8 @@ export interface InterestRequest {
 
 export interface AskSummary {
   id: string;
+  /** Title derived from the answer; absent until derived, when the question is the fallback. */
+  title?: string;
   question: string;
   tags?: string[];
   /** The hash of the one source this question was scoped to; absent for a vault-wide answer. */

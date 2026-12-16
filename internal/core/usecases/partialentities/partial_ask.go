@@ -9,6 +9,7 @@ import (
 // PartialAsk is the DTO for one persisted question/answer.
 type PartialAsk struct {
 	ID         ulid.ULID
+	Title      string
 	Question   string
 	Answer     string
 	Tags       []string
@@ -30,6 +31,7 @@ type PartialAskAutomation struct {
 // PartialUnseenAsk is one answer in the Start card's unseen batch.
 type PartialUnseenAsk struct {
 	ID         ulid.ULID
+	Title      string
 	Question   string
 	Automation *PartialAskAutomation
 	CreatedAt  time.Time

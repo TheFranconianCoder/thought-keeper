@@ -20,17 +20,11 @@ export const homeDe: Record<string, string> = {
   'home.needsAutomation.one': 'geplante Frage „{name}“ fehlgeschlagen',
   'home.needsAutomation.many': '{count} geplante Fragen fehlgeschlagen, darunter „{name}“',
 
-  // Die Aktivitätsstatistik: der Stapel, auf den die Quellenliste noch nicht geöffnet wurde. Start
-  // markiert ab demselben Wasserzeichen wie die Zeilen, damit Zusammenfassung und Marken nie
-  // auseinanderlaufen.
-  'home.unseen': 'Ungelesen in den Quellen',
+  // Die Ungelesen-Statistik für Antworten: der Stapel, auf den die Ask-Liste noch nicht geöffnet
+  // wurde. Start markiert ab demselben Wasserzeichen wie die Ask-Zeilen, damit Zusammenfassung und
+  // Marken nie auseinanderlaufen.
   'home.unseenOldest': 'ältester {age}',
-  'home.newSources.one': '{count} neue Quelle',
-  'home.newSources.many': '{count} neue Quellen',
-  'home.changedSources.one': '{count} aktualisierte Quelle',
-  'home.changedSources.many': '{count} aktualisierte Quellen',
   'home.moreSources': '+{count} weitere',
-  'home.openSources': 'Zu den Quellen',
   'home.unseenAsks': 'Ungelesen in Ask',
   'home.openAsks': 'Zu Ask',
   'home.newAnswers.one': '{count} neue Antwort',

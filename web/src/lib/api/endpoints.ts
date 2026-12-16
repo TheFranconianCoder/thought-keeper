@@ -26,7 +26,6 @@ import type {
   InterestRequest,
   Pipeline,
   ReaderActivation,
-  ReaderScope,
   ReaderState,
   RebuildTreeResult,
   ReconcileResult,
@@ -37,7 +36,6 @@ import type {
   SavedAsk,
   SearchResult,
   Source,
-  SourceActivity,
   SourceFacets,
   SourceLinkList,
   SourceList,
@@ -75,13 +73,12 @@ export const api = {
   reloadConfig: () => request<ConfigWriteResult>('/config/reload', { method: 'POST' }),
 
   // ── Reader ─────────────────────────────────────────────────────────────
-  /** reader reads both seen instants without acknowledging anything (a resync). */
+  /** reader reads the Ask seen watermark without acknowledging anything (a resync). */
   reader: (signal?: AbortSignal) => request<ReaderState>('/reader', { signal }),
-  /** readerActive answers the lens that became active with that batch's baseline and settles it for
-   *  every client: the Sources list advances `sources_seen_at`, the Ask list `asks_seen_at`. Opening
-   *  Start settles nothing: the front door only summarizes the batches the lists still mark. */
-  readerActive: (scope: ReaderScope, signal?: AbortSignal) =>
-    request<ReaderActivation>(withQuery('/reader/active', { scope }), { method: 'POST', signal }),
+  /** readerActive answers the Ask list that became active with its baseline and settles the answer
+   *  batch for every client. Opening Start settles nothing: the front door only summarizes it. */
+  readerActive: (signal?: AbortSignal) =>
+    request<ReaderActivation>('/reader/active', { method: 'POST', signal }),
 
   // ── Sources ────────────────────────────────────────────────────────────
   sources: (filter: SourceListFilter = {}, limit = 200, offset = 0, signal?: AbortSignal) =>
@@ -109,10 +106,6 @@ export const api = {
       }),
       { signal },
     ),
-  /** sourceActivity is the Start statistic: the batch behind one instant, counted by source and
-   *  named by the MAIN source that owns it — a feed stands for its articles. */
-  sourceActivity: (since: string, signal?: AbortSignal) =>
-    request<SourceActivity>(withQuery('/sources/activity', { since }), { signal }),
   sourceFacets: (signal?: AbortSignal) => request<SourceFacets>('/sources/facets', { signal }),
   source: (hash: string, signal?: AbortSignal) => request<Source>(`/sources/${enc(hash)}`, { signal }),
   sourceTree: (hash: string, signal?: AbortSignal) =>
@@ -222,6 +215,9 @@ export const api = {
   asksUnseen: (since: string, limit = 8, signal?: AbortSignal) =>
     request<AskUnseen>(withQuery('/asks/unseen', { since, limit }), { signal }),
   ask: (id: string) => request<SavedAsk>(`/asks/${enc(id)}`),
+  /** ensureAskTitle derives and stores a missing title from the stored answer; idempotent. */
+  ensureAskTitle: (id: string) =>
+    request<SavedAsk>(`/asks/${enc(id)}/title`, { method: 'POST' }),
   deleteAsk: (id: string) => request<{ id: string }>(`/asks/${enc(id)}`, { method: 'DELETE' }),
   query: (question: string, source = '') =>
     request<DistillResponse>('/query', json('POST', { question, ...(source ? { source } : {}) })),

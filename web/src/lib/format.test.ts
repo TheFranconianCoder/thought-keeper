@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { pubDate } from './format';
+import { clockTime, pubDate } from './format';
 
 describe('pubDate', () => {
   it('keeps a date without a time on its own day', () => {
@@ -20,5 +20,11 @@ describe('pubDate', () => {
   it('is empty without a date', () => {
     expect(pubDate(undefined)).toBe('');
     expect(pubDate('')).toBe('');
+  });
+});
+
+describe('clockTime', () => {
+  it('always uses the 24-hour clock', () => {
+    expect(clockTime('2026-12-16T15:05:00Z')).toMatch(/^([01]\d|2[0-3]):[0-5]\d$/);
   });
 });

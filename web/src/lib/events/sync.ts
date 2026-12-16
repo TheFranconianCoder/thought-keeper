@@ -11,7 +11,7 @@ import { wiki } from '../stores/wiki.svelte';
 import { asks } from '../stores/asks.svelte';
 import { automations } from '../stores/automations.svelte';
 import { assistant } from '../stores/assistant.svelte';
-import { applySharedSeen, refreshNewSources, retryNewSources } from '../new-sources.svelte';
+import { applySharedSeen, refreshAskSeen, retryAskSeen } from '../ask-seen.svelte';
 import { checkForUpdate } from '../update.svelte';
 
 /**
@@ -371,9 +371,9 @@ function handleFrame(frame: StreamFrame): void {
       void asks.refreshUnseen();
       return;
     case 'reader':
-      // Another client opened a list: that batch is no longer unseen here. Only a forward move is
-      // applied, and only to the batch the frame names.
-      applySharedSeen(String(data.scope ?? 'sources'), String(data.seen_at ?? ''));
+      // Another client opened Ask: that answer batch is no longer unseen here. Only a forward move
+      // is applied.
+      applySharedSeen(String(data.seen_at ?? ''));
       return;
     default:
       // Forward compatibility: unknown event types are ignored, never guessed at.
@@ -410,9 +410,9 @@ export async function resyncAll(force = false): Promise<void> {
     automations.load(true),
     // A reconnect may have missed a `reader` frame; a failed acknowledgment gets another chance
     // (the visible Start/Sources view calls it when `ack` returns to idle).
-    refreshNewSources(),
+    refreshAskSeen(),
   ]);
-  retryNewSources();
+  retryAskSeen();
   void asks.refreshUnseen();
 
   await Promise.all([

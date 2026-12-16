@@ -6,60 +6,33 @@
   import { relTime } from '../../lib/format';
   import { t, tn } from '../../lib/i18n/index.svelte';
   import { openAdd } from '../../lib/overlays';
-  import { readError, readSignal } from '../../lib/read';
   import { askPath, navigate, router, sourcePath } from '../../lib/router.svelte';
   import { pipelineLabel } from '../../lib/source-state';
-  import { newSources } from '../../lib/new-sources.svelte';
-  import { asks } from '../../lib/stores/asks.svelte';
+  import { askSeen } from '../../lib/ask-seen.svelte';
+  import { asks, askDisplayTitle } from '../../lib/stores/asks.svelte';
   import { automations } from '../../lib/stores/automations.svelte';
   import { interests } from '../../lib/stores/interests.svelte';
   import { sourceWindow } from '../../lib/stores/source-window.svelte';
   import { system } from '../../lib/stores/system.svelte';
   import { tooltip } from '../../lib/tooltip.svelte';
   import Icon from '../ui/Icon.svelte';
-  import SourceIcon from '../sources/SourceIcon.svelte';
 
   let question = $state('');
-  // The front door's activity card: the batch the Sources list has not been opened on yet — what
-  // arrived and what actually changed since its watermark. The COUNT is the batch; the chips name its
-  // MAIN sources — a feed stands for its articles, a sitemap for its pages — and `+n more` counts the
-  // main sources that did not fit. It marks from the same instant the list's rows do, so the summary
-  // and the marks can never disagree.
-  let freshMain = $state<Source[]>([]);
-  let changedMain = $state<Source[]>([]);
-  let freshCount = $state(0);
-  let changedCount = $state(0);
-  let freshRoots = $state(0);
-  let changedRoots = $state(0);
-  let activityLoaded = $state(false);
-  let activityError = $state('');
-
-  // A handful of chips says what happened; the number beside them says how much.
-  const CHIPS = 8;
-  const freshShown = $derived(freshMain.slice(0, CHIPS));
-  const changedShown = $derived(changedMain.slice(0, CHIPS));
-  const freshMore = $derived(Math.max(0, freshRoots - freshShown.length));
-  const changedMore = $derived(Math.max(0, changedRoots - changedShown.length));
   // The queue is a LINE, not a card: the oldest entry and its numbers say everything the door owes
-  // it, above the activity statistic.
+  // it.
   let readLaterOldest = $state<Source | null>(null);
   let readLaterCount = $state(0);
   let readLaterQueue = $state<QueueCounts | null>(null);
   let readLaterLoaded = $state(false);
 
   const status = $derived(system.status);
-  const recentQuestions = $derived(asks.recent.slice(0, 3));
-  // The answer batch the Ask list has not been opened on yet. Like the source statistic it is a
-  // summary: Start settles nothing, and the card is absent when nothing is unseen.
+  const recentAsks = $derived(asks.recent.slice(0, 8));
+  // The answer batch the Ask list has not been opened on yet. It is a summary: Start settles
+  // nothing, and the card is absent when nothing is unseen.
   const askBatch = $derived(asks.unseen);
   const showAskCard = $derived((askBatch?.count ?? 0) > 0);
   const failedAutomations = $derived(
     automations.items.filter((item) => item.enabled && item.last_status === 'failed'),
-  );
-  // A card that would only say "nothing happened" is one card too many: like the signal lines it is
-  // absent when quiet. The skeleton is shown while the first answer is on its way.
-  const showActivity = $derived(
-    !activityLoaded || activityError !== '' || freshCount > 0 || changedCount > 0,
   );
 
   // The rules BEHIND the queue, by name and with their share: that is what makes the line say WHY
@@ -117,38 +90,31 @@
 
   $effect(() => {
     if (router.current.view !== 'home') return;
-    // The statistic reads the shared watermark and acknowledges nothing: opening the front door is
-    // reading a summary, so the marks stay until the list itself is visited.
-    if (!newSources.loaded) return;
-    // The Start page does not need the full list, only its two counts and the queue — but both
-    // change when the vault does. `epoch` moves when the sources are invalidated, never when a page
-    // of some list happens to arrive. `since` moves when the batch is acknowledged, here or in
-    // another window.
+    // The Start page does not need the full list, only the queue. `epoch` moves when the sources
+    // are invalidated, never when a page of some list happens to arrive.
     void sourceWindow.epoch;
-    void newSources.sources.since;
+    untrack(() => void loadReadLater());
+  });
+
+  $effect(() => {
+    if (router.current.view !== 'home') return;
+    // The answer batch and the latest-ask list re-read when a run lands (revision) or the Ask list
+    // acknowledges it (the asks baseline). The card only summarizes, so this read writes nothing.
+    void askSeen.asks.since;
+    void asks.revision;
+    void automations.revision;
     untrack(() => {
-      void loadActivity();
-      void loadReadLater();
+      void asks.refreshUnseen();
+      void asks.loadRecent();
     });
   });
 
   $effect(() => {
     if (router.current.view !== 'home') return;
-    // The answer batch re-reads when a run lands (revision) or the Ask list acknowledges it (the
-    // asks baseline). The card only summarizes, so this read writes nothing.
-    void newSources.asks.since;
-    void asks.revision;
-    void automations.revision;
-    untrack(() => void asks.refreshUnseen());
-  });
-
-  $effect(() => {
-    if (router.current.view !== 'home') return;
     // Everything else is owned by the event stream (sync.ts). What is read here is only what it
-    // does not carry: the three questions the door shows and the rules that name a queue entry.
+    // does not carry: the rules that name a queue entry.
     untrack(() => {
       if (!system.status) void system.loadStatus();
-      void asks.loadRecent();
       void interests.load();
       void automations.load();
     });
@@ -167,40 +133,6 @@
     }
   }
 
-  async function loadActivity(): Promise<void> {
-    const since = newSources.sources.since;
-    if (!since) {
-      // Nothing is unseen — either the vault was never acknowledged or the batch is settled. The
-      // card stays absent.
-      freshMain = [];
-      changedMain = [];
-      freshCount = 0;
-      changedCount = 0;
-      freshRoots = 0;
-      changedRoots = 0;
-      activityLoaded = true;
-      activityError = '';
-      return;
-    }
-    try {
-      // One read against the SAME baseline the list's rows mark from: arrivals strictly after it,
-      // and pages that already existed whose content changed. The count is the batch; `main` names
-      // the source that owns it, so a feed's five articles are one chip rather than five.
-      const activity = await api.sourceActivity(since, readSignal(20_000));
-      freshMain = activity.new?.main ?? [];
-      freshCount = activity.new?.count ?? 0;
-      freshRoots = activity.new?.roots ?? freshMain.length;
-      changedMain = activity.changed?.main ?? [];
-      changedCount = activity.changed?.count ?? 0;
-      changedRoots = activity.changed?.roots ?? changedMain.length;
-      activityLoaded = true;
-      activityError = '';
-    } catch (error) {
-      activityLoaded = true;
-      activityError = readError(error);
-    }
-  }
-
   function submit(): void {
     const value = question.trim();
     if (!value) return;
@@ -210,15 +142,6 @@
     navigate('#/ask');
   }
 
-  function openSource(source: Source): void {
-    navigate(sourcePath(source.hash));
-  }
-
-  /** openSources hands the reader the list itself. Its rows carry the new/updated marks for this
-   *  phase, so the card's batch is exactly what the list opens on. */
-  function openSources(): void {
-    navigate('#/sources');
-  }
 </script>
 
 <div class="page home-page">
@@ -261,13 +184,27 @@
       </button>
     </form>
     <p class="ask-note">{t('home.askNote')}</p>
-    {#if recentQuestions.length > 0}
-      <div class="recent-questions">
-        <span class="mini-label">{t('home.recentQuestions')}</span>
-        {#each recentQuestions as ask, index (ask.id)}
-          {#if index > 0}<span class="sep">·</span>{/if}
-          <button class="question-chip" onclick={() => navigate(askPath(ask.id))} use:tooltip={ask.question}>
-            {ask.question}
+    {#if recentAsks.length > 0}
+      <div class="recent-asks">
+        <div class="recent-asks-head">
+          <span class="mini-label">{t('home.recentQuestions')}</span>
+        </div>
+        {#each recentAsks as ask (ask.id)}
+          <button
+            class="recent-ask"
+            onclick={() => navigate(askPath(ask.id))}
+            use:tooltip={ask.title?.trim() ? ask.question : ''}
+          >
+            <Icon name="ask" size={14} />
+            <span class="recent-ask-main">
+              <span class="recent-ask-title">{askDisplayTitle(ask)}</span>
+              <span class="recent-ask-meta">
+                {relTime(ask.updated_at)}{#if ask.tags?.length} · {ask.tags.slice(0, 2).join(' / ')}{/if}
+                {#if ask.automation}
+                  · <span class="recent-ask-rule"><Icon name="clock" size={10} /> {ask.automation.name}</span>
+                {/if}
+              </span>
+            </span>
           </button>
         {/each}
       </div>
@@ -325,73 +262,6 @@
         <Icon name="plus" size={13} /> {t('home.emptySourcesAction')}
       </button>
     </section>
-  {:else if showActivity}
-    <section class="home-card home-activity" aria-label={t('home.unseen')}>
-      <div class="card-head">
-        <h2>{t('home.unseen')}</h2>
-        {#if newSources.sources.since}
-          <span class="card-window">
-            {t('home.unseenOldest', { age: relTime(newSources.sources.since) })}
-          </span>
-        {/if}
-        <button class="card-cta" onclick={openSources}>
-          {t('home.openSources')} <Icon name="chevronRight" size={12} />
-        </button>
-      </div>
-      {#if activityError}
-        <p class="notice notice--error">{activityError}</p>
-      {/if}
-      {#if !activityLoaded}
-        <div class="stack">
-          {#each Array(3) as _, index (index)}<span class="skeleton" style="height:24px"></span>{/each}
-        </div>
-      {:else}
-        {#if freshCount > 0}
-          <div class="activity-group">
-            <div class="activity-head">
-              <span class="activity-count activity-count--new">{tn('home.newSources', freshCount)}</span>
-            </div>
-            <div class="activity-chips">
-              {#each freshShown as source (source.hash)}
-                <button
-                  class="source-chip"
-                  use:tooltip={source.title || source.hash}
-                  onclick={() => openSource(source)}
-                >
-                  <SourceIcon kind={source.kind} hash={source.hash} size={12} />
-                  <span class="source-chip-name">{source.title || source.hash.slice(0, 12)}</span>
-                </button>
-              {/each}
-              {#if freshMore > 0}
-                <span class="activity-more">{t('home.moreSources', { count: freshMore })}</span>
-              {/if}
-            </div>
-          </div>
-        {/if}
-        {#if changedCount > 0}
-          <div class="activity-group">
-            <div class="activity-head">
-              <span class="activity-count activity-count--updated">{tn('home.changedSources', changedCount)}</span>
-            </div>
-            <div class="activity-chips">
-              {#each changedShown as source (source.hash)}
-                <button
-                  class="source-chip"
-                  use:tooltip={source.title || source.hash}
-                  onclick={() => openSource(source)}
-                >
-                  <SourceIcon kind={source.kind} hash={source.hash} size={12} />
-                  <span class="source-chip-name">{source.title || source.hash.slice(0, 12)}</span>
-                </button>
-              {/each}
-              {#if changedMore > 0}
-                <span class="activity-more">{t('home.moreSources', { count: changedMore })}</span>
-              {/if}
-            </div>
-          </div>
-        {/if}
-      {/if}
-    </section>
   {/if}
 
   {#if showAskCard}
@@ -413,7 +283,7 @@
           {#each askBatch?.asks ?? [] as ask (ask.id)}
             <button class="source-chip" use:tooltip={ask.question} onclick={() => navigate(askPath(ask.id))}>
               <Icon name="ask" size={12} />
-              <span class="source-chip-name">{ask.question}</span>
+              <span class="source-chip-name">{askDisplayTitle(ask)}</span>
               {#if ask.automation}<span class="ask-rule">{ask.automation.name}</span>{/if}
             </button>
           {/each}
@@ -485,14 +355,14 @@
     font-size: 11.5px;
   }
 
-  .recent-questions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 5px;
+  .recent-asks {
     margin-top: 13px;
-    padding-top: 11px;
+    padding-top: 10px;
     border-top: 1px solid var(--line);
+  }
+
+  .recent-asks-head {
+    margin-bottom: 3px;
   }
 
   .mini-label {
@@ -504,21 +374,66 @@
     text-transform: uppercase;
   }
 
-  .question-chip {
-    max-width: 100%;
-    overflow: hidden;
-    padding: 0;
+  .recent-ask {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    width: 100%;
+    padding: 8px 2px;
     border: 0;
+    border-bottom: 1px solid var(--line);
     background: transparent;
-    color: var(--muted);
+    color: inherit;
     font: inherit;
-    font-size: 11.5px;
+    text-align: left;
+  }
+
+  .recent-ask:last-child {
+    padding-bottom: 2px;
+    border-bottom: 0;
+  }
+
+  .recent-ask :global(.ico) {
+    flex: none;
+    color: var(--muted);
+  }
+
+  .recent-ask:hover .recent-ask-title {
+    color: var(--accent);
+  }
+
+  .recent-ask-main {
+    display: flex;
+    flex: 1;
+    min-width: 0;
+    flex-direction: column;
+    gap: 1px;
+  }
+
+  .recent-ask-title {
+    overflow: hidden;
+    color: var(--ink);
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1.4;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
-  .question-chip:hover {
-    color: var(--accent);
+  .recent-ask-meta {
+    overflow: hidden;
+    color: var(--faint);
+    font-size: 11px;
+    line-height: 1.4;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .recent-ask-rule {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    color: var(--info);
   }
 
   /* Two thin signals, never cards: what runs and what waits. Both are absent when quiet. The 6px
@@ -704,13 +619,8 @@
     font-weight: 600;
   }
 
-  /* The same pair of colours the Sources rows use: an arrival is the accent, a change is info. */
   .activity-count--new {
     color: var(--accent);
-  }
-
-  .activity-count--updated {
-    color: var(--info);
   }
 
   .activity-chips {

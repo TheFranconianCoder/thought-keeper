@@ -20,16 +20,10 @@ export const homeEn: Record<string, string> = {
   'home.needsAutomation.one': 'scheduled question "{name}" failed',
   'home.needsAutomation.many': '{count} scheduled questions failed, including "{name}"',
 
-  // The activity statistic: the batch the Sources list has not been opened on yet. The Start lens
-  // marks from the same watermark as the rows, so the summary and the marks always agree.
-  'home.unseen': 'Unseen in Sources',
+  // The unseen-answer statistic: the batch the Ask list has not been opened on yet. The Start lens
+  // marks from the same watermark as the Ask rows, so the summary and the marks always agree.
   'home.unseenOldest': 'oldest {age}',
-  'home.newSources.one': '{count} new source',
-  'home.newSources.many': '{count} new sources',
-  'home.changedSources.one': '{count} updated source',
-  'home.changedSources.many': '{count} updated sources',
   'home.moreSources': '+{count} more',
-  'home.openSources': 'Open Sources',
   'home.unseenAsks': 'Unseen in Ask',
   'home.openAsks': 'Open Ask',
   'home.newAnswers.one': '{count} new answer',

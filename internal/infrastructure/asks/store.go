@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/oklog/ulid/v2"
@@ -31,6 +32,7 @@ const Ext = ".md"
 
 type askFrontmatter struct {
 	ID       string   `yaml:"id"`
+	Title    string   `yaml:"title,omitempty"`
 	Question string   `yaml:"question"`
 	Tags     []string `yaml:"tags,omitempty"`
 	Source   string   `yaml:"source,omitempty"`
@@ -50,6 +52,7 @@ type askAutomationFM struct {
 // Store reads and writes the asks/ directory of one vault.
 type Store struct {
 	root string
+	mu   sync.Mutex
 }
 
 // New returns a store rooted at the vault's asks directory.
@@ -63,6 +66,12 @@ func Path(id ulid.ULID) string { return id.String() + Ext }
 
 // Write stores one ask atomically.
 func (s *Store) Write(_ context.Context, a entities.Ask) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.write(a)
+}
+
+func (s *Store) write(a entities.Ask) error {
 	if a.ID == (ulid.ULID{}) {
 		return fmt.Errorf("asks: an ask needs an id")
 	}
@@ -95,6 +104,12 @@ func (s *Store) Write(_ context.Context, a entities.Ask) error {
 
 // Get returns one ask.
 func (s *Store) Get(_ context.Context, id ulid.ULID) (entities.Ask, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.get(id)
+}
+
+func (s *Store) get(id ulid.ULID) (entities.Ask, error) {
 	b, err := os.ReadFile(filepath.Join(s.root, Path(id)))
 	if errors.Is(err, fs.ErrNotExist) {
 		return entities.Ask{}, types.New("not_found", "no such ask", types.ErrNotFound)
@@ -103,6 +118,26 @@ func (s *Store) Get(_ context.Context, id ulid.ULID) (entities.Ask, error) {
 		return entities.Ask{}, fmt.Errorf("asks: read: %w", err)
 	}
 	return decode(b)
+}
+
+// SetTitle stores the derived title if the ask still exists and has none. An ask that gained a
+// title in the meantime keeps it; a deleted ask is never recreated. UpdatedAt is preserved because
+// the title is derived metadata, not an edit to the answer.
+func (s *Store) SetTitle(_ context.Context, id ulid.ULID, title string) (entities.Ask, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	a, err := s.get(id)
+	if err != nil {
+		return entities.Ask{}, err
+	}
+	if strings.TrimSpace(a.Title) != "" || strings.TrimSpace(title) == "" {
+		return a, nil
+	}
+	a.Title = strings.TrimSpace(title)
+	if err := s.write(a); err != nil {
+		return entities.Ask{}, err
+	}
+	return a, nil
 }
 
 // List returns asks newest first. A malformed file is skipped: one bad record must not hide the
@@ -224,6 +259,8 @@ func (s *Store) NewestCreated(_ context.Context) (time.Time, error) {
 
 // Delete moves an ask to .trash/asks/; a record is recoverable, like every deleted file in the vault.
 func (s *Store) Delete(_ context.Context, id ulid.ULID) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	src := filepath.Join(s.root, Path(id))
 	if _, err := os.Stat(src); errors.Is(err, fs.ErrNotExist) {
 		return types.New("not_found", "no such ask", types.ErrNotFound)
@@ -279,7 +316,7 @@ func (s *Store) Normalize(_ context.Context) (int, error) {
 
 func encode(a entities.Ask) ([]byte, error) {
 	fm := askFrontmatter{
-		ID: a.ID.String(), Question: a.Question, Tags: a.Tags, Source: a.Source,
+		ID: a.ID.String(), Title: a.Title, Question: a.Question, Tags: a.Tags, Source: a.Source,
 		Created: a.CreatedAt.UTC().Format(time.RFC3339), Updated: a.UpdatedAt.UTC().Format(time.RFC3339),
 	}
 	if a.Automation != nil {
@@ -329,7 +366,7 @@ func decode(b []byte) (entities.Ask, error) {
 	created := parseOptionalTime(fm.Created)
 	updated := parseOptionalTime(fm.Updated)
 	body := strings.TrimSpace(after)
-	ask := entities.Ask{ID: id, Question: fm.Question, Answer: body, Tags: fm.Tags, Source: fm.Source, CreatedAt: created, UpdatedAt: updated}
+	ask := entities.Ask{ID: id, Title: fm.Title, Question: fm.Question, Answer: body, Tags: fm.Tags, Source: fm.Source, CreatedAt: created, UpdatedAt: updated}
 	if fm.Automation != nil && strings.TrimSpace(fm.Automation.Slug) != "" {
 		ask.Automation = &entities.AskAutomation{
 			Slug: strings.TrimSpace(fm.Automation.Slug),

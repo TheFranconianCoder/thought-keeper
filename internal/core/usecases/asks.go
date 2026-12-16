@@ -2,6 +2,8 @@ package usecases
 
 import (
 	"context"
+	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/oklog/ulid/v2"
@@ -19,6 +21,11 @@ type Asks struct {
 	// Automations resolves a scheduled answer's rule name at read time. Nil leaves the slug.
 	Automations interfaces.AutomationStore
 	Sources     SourceTagReader
+	// Gateway and Model derive a title for an older answer that has none. Nil leaves the question
+	// as the displayed title.
+	Gateway interfaces.AgentGateway
+	Model   string
+	Log     *slog.Logger
 }
 
 // AskLister lists the persisted conversations, newest first. A handler holds this value; nil means the
@@ -48,6 +55,32 @@ func (uc Asks) Get(ctx context.Context, id ulid.ULID) (partialentities.PartialAs
 		return partialentities.PartialAsk{}, err
 	}
 	return uc.toPartial(ctx, a), nil
+}
+
+// AskTitleEnsurer derives and stores the title of an Ask that has none yet. It is idempotent: an
+// Ask that already has a title is returned unchanged.
+type AskTitleEnsurer func(ctx context.Context, id ulid.ULID) (partialentities.PartialAsk, error)
+
+// EnsureTitle backfills a missing title from the stored answer. The answer stays readable while
+// the title is generated; a failed call returns the Ask without a title and may be retried on the
+// next open.
+func (uc Asks) EnsureTitle(ctx context.Context, id ulid.ULID) (partialentities.PartialAsk, error) {
+	a, err := uc.Store.Get(ctx, id)
+	if err != nil {
+		return partialentities.PartialAsk{}, err
+	}
+	if strings.TrimSpace(a.Title) != "" || strings.TrimSpace(a.Answer) == "" {
+		return uc.toPartial(ctx, a), nil
+	}
+	usage := deriveAskTitle(ctx, uc.Gateway, uc.Model, a.Question, a.Answer, uc.Log)
+	if usage.Title == "" {
+		return uc.toPartial(ctx, a), nil
+	}
+	updated, err := uc.Store.SetTitle(ctx, id, usage.Title)
+	if err != nil {
+		return partialentities.PartialAsk{}, err
+	}
+	return uc.toPartial(ctx, updated), nil
 }
 
 // AskDeleter deletes one saved Ask.
@@ -83,7 +116,7 @@ func (uc Asks) Unseen(ctx context.Context, since time.Time, limit int) (AskUnsee
 	}
 	for _, a := range batch.Asks {
 		item := partialentities.PartialUnseenAsk{
-			ID: a.ID, Question: a.Question, CreatedAt: a.CreatedAt,
+			ID: a.ID, Title: a.Title, Question: a.Question, CreatedAt: a.CreatedAt,
 		}
 		if a.Automation != nil {
 			item.Automation = uc.automation(ctx, *a.Automation)
@@ -100,8 +133,8 @@ func (uc Asks) toPartial(ctx context.Context, a entities.Ask) partialentities.Pa
 		tags = AskTags(ctx, a.Question, a.Answer, uc.Atoms, uc.Sources)
 	}
 	out := partialentities.PartialAsk{
-		ID: a.ID, Question: a.Question, Answer: a.Answer, Tags: tags, Source: a.Source,
-		CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt,
+		ID: a.ID, Title: a.Title, Question: a.Question, Answer: a.Answer, Tags: tags,
+		Source: a.Source, CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt,
 	}
 	if a.Automation != nil {
 		out.Automation = uc.automation(ctx, *a.Automation)

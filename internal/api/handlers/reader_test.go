@@ -32,7 +32,7 @@ func readerAt(hour int) time.Time {
 func TestReaderGetReturnsTheWatermark(t *testing.T) {
 	h := handlers.ReaderHandler{
 		State: func(context.Context) (entities.ReaderState, error) {
-			return entities.ReaderState{SourcesSeenAt: readerAt(9)}, nil
+			return entities.ReaderState{AsksSeenAt: readerAt(9)}, nil
 		},
 	}
 	rec := httptest.NewRecorder()
@@ -42,13 +42,13 @@ func TestReaderGetReturnsTheWatermark(t *testing.T) {
 		t.Fatalf("status = %d", rec.Code)
 	}
 	var body struct {
-		SourcesSeenAt string `json:"sources_seen_at"`
+		AsksSeenAt string `json:"asks_seen_at"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if body.SourcesSeenAt != readerAt(9).Format(time.RFC3339Nano) {
-		t.Fatalf("sources_seen_at = %q", body.SourcesSeenAt)
+	if body.AsksSeenAt != readerAt(9).Format(time.RFC3339Nano) {
+		t.Fatalf("asks_seen_at = %q", body.AsksSeenAt)
 	}
 }
 
@@ -57,33 +57,24 @@ func TestReaderGetReturnsTheWatermark(t *testing.T) {
 func TestReaderActivateReturnsTheBaselineAndAnnouncesTheMove(t *testing.T) {
 	notifier := &recordingReaderNotifier{}
 	h := handlers.ReaderHandler{
-		Activator: func(_ context.Context, scope entities.ReaderScope) (entities.ReaderActivation, error) {
-			if scope != entities.ReaderScopeSources {
-				t.Fatalf("scope = %q, want sources", scope)
-			}
-			return entities.ReaderActivation{
-				Scope: scope, Since: readerAt(6), SeenAt: readerAt(9),
-			}, nil
+		Activator: func(context.Context) (entities.ReaderActivation, error) {
+			return entities.ReaderActivation{Since: readerAt(6), SeenAt: readerAt(9)}, nil
 		},
 		Notifier: notifier,
 	}
 	rec := httptest.NewRecorder()
-	h.Activate(rec, httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/v1/reader/active?scope=sources", nil))
+	h.Activate(rec, httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/v1/reader/active", nil))
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d", rec.Code)
 	}
 	var body struct {
-		Scope  string `json:"scope"`
 		Since  string `json:"since"`
 		SeenAt string `json:"seen_at"`
 		First  bool   `json:"first"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatalf("decode: %v", err)
-	}
-	if body.Scope != "sources" {
-		t.Fatalf("scope = %q, want sources", body.Scope)
 	}
 	if body.Since != readerAt(6).Format(time.RFC3339Nano) || body.SeenAt != readerAt(9).Format(time.RFC3339Nano) {
 		t.Fatalf("since/seen = %q/%q", body.Since, body.SeenAt)
@@ -94,44 +85,11 @@ func TestReaderActivateReturnsTheBaselineAndAnnouncesTheMove(t *testing.T) {
 	if len(notifier.types) != 1 || notifier.types[0] != "reader" {
 		t.Fatalf("events = %v, want one reader frame", notifier.types)
 	}
-	if notifier.data[0]["scope"] != "sources" || notifier.data[0]["seen_at"] != readerAt(9).Format(time.RFC3339Nano) {
+	if notifier.data[0]["seen_at"] != readerAt(9).Format(time.RFC3339Nano) {
 		t.Fatalf("event = %v", notifier.data[0])
 	}
 	if _, ok := notifier.data[0]["first"]; ok {
 		t.Fatalf("a later acknowledgment claims a first visit: %v", notifier.data[0])
-	}
-}
-
-// TestReaderActivateDefaultsToStart: a stale client that sends no scope asks the front door, never
-// the list — its call settles nothing.
-func TestReaderActivateDefaultsToStart(t *testing.T) {
-	h := handlers.ReaderHandler{
-		Activator: func(_ context.Context, scope entities.ReaderScope) (entities.ReaderActivation, error) {
-			if scope != entities.ReaderScopeStart {
-				t.Fatalf("scope = %q, want the default start", scope)
-			}
-			return entities.ReaderActivation{Scope: scope, Since: readerAt(9), SeenAt: readerAt(9)}, nil
-		},
-	}
-	rec := httptest.NewRecorder()
-	h.Activate(rec, httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/v1/reader/active", nil))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d", rec.Code)
-	}
-}
-
-// TestReaderActivateRejectsAnUnknownScope keeps a typo from reaching the use case.
-func TestReaderActivateRejectsAnUnknownScope(t *testing.T) {
-	h := handlers.ReaderHandler{
-		Activator: func(context.Context, entities.ReaderScope) (entities.ReaderActivation, error) {
-			t.Fatal("activator called for an invalid scope")
-			return entities.ReaderActivation{}, nil
-		},
-	}
-	rec := httptest.NewRecorder()
-	h.Activate(rec, httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/v1/reader/active?scope=wiki", nil))
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("status = %d, want 400", rec.Code)
 	}
 }
 
@@ -140,13 +98,13 @@ func TestReaderActivateRejectsAnUnknownScope(t *testing.T) {
 func TestReaderActivateFirstOmitsTheBaseline(t *testing.T) {
 	notifier := &recordingReaderNotifier{}
 	h := handlers.ReaderHandler{
-		Activator: func(_ context.Context, scope entities.ReaderScope) (entities.ReaderActivation, error) {
-			return entities.ReaderActivation{Scope: scope, SeenAt: readerAt(8), First: true}, nil
+		Activator: func(context.Context) (entities.ReaderActivation, error) {
+			return entities.ReaderActivation{SeenAt: readerAt(8), First: true}, nil
 		},
 		Notifier: notifier,
 	}
 	rec := httptest.NewRecorder()
-	h.Activate(rec, httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/v1/reader/active?scope=sources", nil))
+	h.Activate(rec, httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/v1/reader/active", nil))
 
 	var raw map[string]any
 	if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
@@ -168,13 +126,13 @@ func TestReaderActivateFirstOmitsTheBaseline(t *testing.T) {
 func TestReaderActivateWithoutAChangeStaysQuiet(t *testing.T) {
 	notifier := &recordingReaderNotifier{}
 	h := handlers.ReaderHandler{
-		Activator: func(_ context.Context, scope entities.ReaderScope) (entities.ReaderActivation, error) {
-			return entities.ReaderActivation{Scope: scope, Since: readerAt(9), SeenAt: readerAt(9)}, nil
+		Activator: func(context.Context) (entities.ReaderActivation, error) {
+			return entities.ReaderActivation{Since: readerAt(9), SeenAt: readerAt(9)}, nil
 		},
 		Notifier: notifier,
 	}
 	rec := httptest.NewRecorder()
-	h.Activate(rec, httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/v1/reader/active?scope=start", nil))
+	h.Activate(rec, httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/v1/reader/active", nil))
 	if len(notifier.types) != 0 {
 		t.Fatalf("events = %v, want none", notifier.types)
 	}

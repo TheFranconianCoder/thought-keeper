@@ -22,6 +22,9 @@ type AskBatch struct {
 type AskStore interface {
 	Write(ctx context.Context, ask entities.Ask) error
 	Get(ctx context.Context, id ulid.ULID) (entities.Ask, error)
+	// SetTitle stores a derived title only while the ask still exists and has none. It returns the
+	// current record and never touches UpdatedAt or recreates a deleted ask.
+	SetTitle(ctx context.Context, id ulid.ULID, title string) (entities.Ask, error)
 	List(ctx context.Context, limit, offset int) ([]entities.Ask, error)
 	Delete(ctx context.Context, id ulid.ULID) error
 	// CreatedSince answers the asks whose stored creation is strictly later than since, newest

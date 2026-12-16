@@ -83,7 +83,7 @@ file — to fall back. It is a **record**: version it with the vault.
    elsewhere — except for the *records*, where the file is deliberately the authority.
 
 The **one sidecar exception** is the favicon store (`.thought-keeper/favicons/`): two sources of one
-host share an icon, so it belongs to no single source. The reader's seen watermark
+host share an icon, so it belongs to no single source. The Ask seen watermark
 (`.thought-keeper/reader/seen.md`) is not a sidecar either: it belongs to the whole vault and is
 described in §11.
 
@@ -563,6 +563,7 @@ the query run's id, so an answer stays traceable to its run and tool steps.
 ```markdown
 ---
 id: 01J8ZC5V9P0R7T2QK4W6Y8B3ND
+title: Caching is safe only with a complete key
 question: What does this chapter say about caching?
 tags:
   - caching
@@ -581,6 +582,7 @@ Caching is safe only when the key covers every input.
 | Key | Owner | Meaning |
 | --- | --- | --- |
 | `id` | service | ULID; the query run's id |
+| `title` | service | optional title derived once from the answer; omitted until derived, and the UI falls back to the question. Rewriting it preserves `updated` |
 | `question` | human | the question as asked |
 | `tags` | agent | automatic labels derived from the cited topics/sources |
 | `source` | service | the hash of the ONE source the question was scoped to; omitted for a vault-wide answer |
@@ -591,6 +593,10 @@ Caching is safe only when the key covers every input.
   normalised to real links when the record is written (and repaired by `Normalize`).
 - **A scoped ask is a record of its boundary.** `source` is written from the run's scope; opening
   the answer shows the reference again, and asking it again uses the same source.
+- **Title derivation is metadata, not an edit.** The title is generated from the answer when the
+  query succeeds, or once when an older untitled answer is opened. Its rewrite preserves `updated`;
+  a failed title call leaves the answer usable and the UI shows the question until a later open
+  retries. A deleted record is never recreated by a late title write.
 
 ## 10. Command records
 
@@ -686,7 +692,7 @@ items:
 - **No index table.** Like `asks/`, the directory is read directly: the history is small by design.
   `reindex` does not touch it.
 
-## 11. Reader marks, interests, automations and the seen watermarks
+## 11. Reader marks, interests, automations and the Ask seen watermark
 
 The reader's own state is deliberately small: two marks on a source, one mark on a page, one file
 per standing rule and one instant per seen batch. None of it is a tag, a topic or a claim.
@@ -709,45 +715,35 @@ about the marks is derived.
 
 ### `.thought-keeper/reader/seen.md`
 
-One file per vault holds the **seen watermarks**: ONE instant per batch. `sources_seen_at` is the
-source batch (the arrivals and content changes the Sources list has not been opened on yet);
-`asks_seen_at` is the answer batch (the finished answers the Ask list has not been opened on yet).
-A source is **new** on Sources when its `imported_at` is later than `sources_seen_at`, and **updated**
-when its recorded content change (`url_changed_at`) is later (unless it also just arrived: the
-stronger **new** mark wins). An answer is **unseen** when its stored creation is later than
-`asks_seen_at`, whether a person or an automation asked it. The Start statistic counts both batches.
+One file per vault holds the **Ask seen watermark**: `asks_seen_at` is the answer batch (the
+finished answers the Ask list has not been opened on yet). An answer is **unseen** when its stored
+creation is later than `asks_seen_at`, whether a person or an automation asked it. The Start Ask
+statistic reads the same instant. Sources have no unseen batch.
 
 ```markdown
 ---
-sources_seen_at: 2026-11-07T09:30:00.456Z
 asks_seen_at: 2026-11-07T09:30:00Z
 ---
 ```
 
-- **The list settles, the front door summarizes.** Only a **Sources** visit writes
-  `sources_seen_at`, and only an **Ask** visit writes `asks_seen_at`. The source instant lands on the
-  newest ACTIVITY (the same instant the Sources list orders by); the answer instant lands on the
-  newest STORED CREATION (RFC3339 seconds). Opening **Start** writes nothing. A vault's first
-  acknowledgment of a batch initializes THAT batch to "now" (a fresh vault marks nothing, it does not
-  flag the whole corpus).
-- **One record, not one per client.** Whichever client opens a list acknowledges that batch for
-  every client; no client id, token or per-device file exists.
-- **Each watermark only moves forward**, and only when something happened later: an arrival, a page
-  whose readable content materially changed, or a newly finished answer. An acknowledgment with
+- **The list settles, the front door summarizes.** Only an **Ask** visit writes `asks_seen_at`. The
+  instant lands on the newest STORED CREATION (RFC3339 seconds). Opening **Start** writes nothing. A
+  vault's first acknowledgment initializes the instant to "now" (a fresh vault marks nothing, it
+  does not flag the whole archive).
+- **One record, not one per client.** Whichever client opens Ask acknowledges the batch for every
+  client; no client id, token or per-device file exists.
+- **The watermark only moves forward**, and only when a newer answer exists. An acknowledgment with
   nothing later writes nothing and announces nothing.
-- **The batches never borrow each other's instant.** A Sources acknowledgment leaves `asks_seen_at`
-  alone and an Ask acknowledgment leaves `sources_seen_at` alone (ADR 0018).
-- **Older records are read, not kept.** A record answers with `sources_seen_at`, else with the single
-  legacy `seen_at` (which seeds the SOURCE batch only); a retired `start_seen_at` line is ignored.
-  `asks_seen_at` has no legacy seed: the answer batch never existed in an older record, so it reads
-  as zero until its first acknowledgment.
+- **Older records are read, not kept.** A record with legacy `sources_seen_at`, `seen_at` or
+  `start_seen_at` keys still loads its `asks_seen_at`; the retired keys are ignored and dropped on
+  the next write. A source-only record has no Ask baseline and reads as zero until its first Ask
+  acknowledgment.
 - **It is app state, not knowledge.** The file is hidden with `.thought-keeper/` and git-ignored
-  (it changes only when a visit moves a batch); `reindex`, `rebuild-trees`, `reconcile` and
+  (it changes only when a visit moves the batch); `reindex`, `rebuild-trees`, `reconcile` and
   `cleanup` leave it alone. Losing it is harmless: the next first acknowledgment starts a clean
-  baseline, and only the statistics and the marks are gone.
-- **No index table.** The reader endpoints read the file directly; the source comparison uses the
-  instants the index already stores (`imported_at`, `url_changed_at`), and the answer comparison
-  reads the newest stored creation from `asks/`.
+  baseline, and only the statistic and the marks are gone.
+- **No index table.** The reader endpoints read the file directly; the answer comparison reads the
+  newest stored creation from `asks/`.
 
 ### `interests/<slug>.md`
 
