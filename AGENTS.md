@@ -319,7 +319,7 @@ Derived things are caches (`outline`, `index.db`, `clusters/`); records are the 
 | IDs | ULID, 16-byte `BLOB` | claims, clusters, wiki pages, runs; sources by SHA-256 |
 | File watching | `fsnotify` + polling fallback | automatic derivation on a dropped source |
 | Logging | `log/slog` (JSON handler) | stdlib |
-| CLI | Subcommands in the same binary | `app` · `open` · `add` · `query` · `lint` · … |
+| CLI | Cobra subcommands in the same binary | `app` · `open` · `add` · `query` · `lint` · … |
 | Task runner | `Taskfile.yml` + `mise.toml` (+ `lefthook.yml`) | House standard |
 | Tests | `go test ./...`, DB as `:memory:`, vault as a temp dir | fast |
 

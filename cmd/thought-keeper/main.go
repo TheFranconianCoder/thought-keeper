@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"log/slog"
@@ -22,8 +21,6 @@ import (
 	// bare container has no host zoneinfo, and the vault's wall clock would not be portable.
 	_ "time/tzdata"
 
-	"github.com/oklog/ulid/v2"
-
 	"github.com/TheFranconianCoder/thought-keeper/internal/api/payloads"
 	"github.com/TheFranconianCoder/thought-keeper/internal/app"
 	"github.com/TheFranconianCoder/thought-keeper/internal/core/entities"
@@ -31,119 +28,18 @@ import (
 	"github.com/TheFranconianCoder/thought-keeper/internal/infrastructure/gateways"
 	"github.com/TheFranconianCoder/thought-keeper/internal/logging"
 	"github.com/TheFranconianCoder/thought-keeper/internal/types"
-	"github.com/TheFranconianCoder/thought-keeper/internal/version"
 )
 
 func main() {
-	if err := run(os.Args[1:]); err != nil {
-		fmt.Fprintln(os.Stderr, "error:", err)
-		os.Exit(1)
-	}
-}
-
-func run(args []string) error {
 	// Load .env early (real environment wins) so client verbs see
 	// THOUGHT_KEEPER_URL / OPENAI_* too.
 	config.LoadDotEnv(config.DotEnvCandidates("")...)
-
-	if len(args) == 0 {
-		return cmdApp(nil)
+	root := newRootCmd()
+	root.SetArgs(normalizeFlags(os.Args[1:]))
+	if err := root.Execute(); err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		os.Exit(1)
 	}
-	switch args[0] {
-	case "app", "serve":
-		return cmdApp(args[1:])
-	case "open":
-		return cmdOpen(args[1:])
-	case "status", "doctor":
-		return cmdStatus(args[1:])
-	case "add":
-		return cmdAdd(args[1:])
-	case "attach":
-		return cmdAttach(args[1:])
-	case "refetch":
-		return cmdRefetch(args[1:])
-	case "sources", "list-sources":
-		return cmdSources(args[1:])
-	case "tree":
-		return cmdTree(args[1:])
-	case "atoms":
-		return cmdAtoms(args[1:])
-	case "claim-topics", "branches":
-		return cmdBranches(args[1:])
-	case "distill":
-		return cmdDistill(args[1:])
-	case "run":
-		return cmdRun(args[1:])
-	case "cluster":
-		return cmdPost(args[1:], "/cluster", "cluster")
-	case "models":
-		return cmdModels(args[1:])
-	case "search":
-		return cmdSearch(args[1:])
-	case "query":
-		return cmdQuery(args[1:])
-	case "lint":
-		return cmdLint(args[1:])
-	case "coarsen":
-		return cmdPost(args[1:], "/vocabulary/coarsen", "coarsen")
-	case "reset":
-		return cmdReset(args[1:])
-	case "reindex":
-		return cmdPost(args[1:], "/reindex", "reindex")
-	case "rebuild-trees":
-		return cmdPost(args[1:], "/rebuild-trees", "rebuild-trees")
-	case "version", "-version", "--version":
-		fmt.Println(version.Full())
-		return nil
-	case "new-id":
-		fmt.Println(ulid.Make().String())
-		return nil
-	case "help", "-h", "--help":
-		usage()
-		return nil
-	default:
-		usage()
-		return fmt.Errorf("unknown command %q", args[0])
-	}
-}
-
-func usage() {
-	fmt.Fprint(os.Stderr, `thought-keeper — a local, agentic knowledge base
-
-Usage:
-  thought-keeper [app] [--headless] [--no-open] [--config PATH]   start the desktop app
-  thought-keeper open                                 open the running instance's UI
-  thought-keeper status [--json]                      show the doctor report
-  thought-keeper add --path FILE | --url URL [--bookmark] [--listing auto|yes|no]
-                                                          add a source; a detected listing is
-                                                          offered, --listing=yes collects it
-  thought-keeper attach --url URL --file FILE             attach a saved page to a URL the app could
-                                                          not read (a login, a paywall); --source HASH
-                                                          works too
-  thought-keeper refetch (--source HASH | --url URL)      try the URL again for an attached snapshot;
-                                                          a wall keeps the attachment
-  thought-keeper sources [--kind K] [--limit N]       list sources
-  thought-keeper tree --source HASH                   print a source's tree
-  thought-keeper distill --source HASH                run a source's document steps (outline → distill); --reset replaces the derivation
-  thought-keeper claim-topics                       list claim topics
-  thought-keeper atoms [--topic T]                    list claims
-  thought-keeper run --id ULID                        show an agent run
-  thought-keeper cluster                              group claims (step 4)
-  thought-keeper models [--config PATH]               list models from the LLM endpoint
-  thought-keeper search --query Q [--layer atoms|sources]  lexical search
-  thought-keeper query --question Q [--wait]          ask the claims (cited answer)
-  thought-keeper lint [--wait]                            run health checks
-  thought-keeper coarsen [--wait]                         file the long tail of the name
-                                                          vocabularies onto their shelf
-  thought-keeper reindex                              rebuild the source index
-  thought-keeper rebuild-trees                        rebuild every source tree
-  thought-keeper new-id                               print one ULID
-  thought-keeper version                              print the version
-
-Client flags:
-  --url URL    running instance address (default: from the runtime file, or THOUGHT_KEEPER_URL)
-  --config P   config file (default: $XDG_CONFIG_HOME/thought-keeper/config.yaml)
-`)
 }
 
 // apiRequest sends a request to the running instance and returns the status and body.
@@ -177,20 +73,12 @@ func apiRequest(addr, method, path string, body any) (int, []byte, error) {
 	return resp.StatusCode, raw, nil
 }
 
-func cmdAdd(args []string) error {
-	fs := flag.NewFlagSet("add", flag.ContinueOnError)
-	path := fs.String("path", "", "filesystem path of the source")
-	url := fs.String("url", "", "URL of the source")
-	bookmark := fs.Bool("bookmark", false, "store the URL as a collected link (no indexing)")
-	listing := fs.String("listing", "auto", "listing mode for a URL: auto (detect and report), yes (collect the articles) or no")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if *path == "" && *url == "" {
+func runAdd(opts addOptions) error {
+	if opts.path == "" && opts.url == "" {
 		return errors.New("add requires --path or --url")
 	}
 	var choice *bool
-	switch strings.ToLower(strings.TrimSpace(*listing)) {
+	switch strings.ToLower(strings.TrimSpace(opts.listing)) {
 	case "", "auto":
 	case "yes", "true", "1":
 		value := true
@@ -199,13 +87,13 @@ func cmdAdd(args []string) error {
 		value := false
 		choice = &value
 	default:
-		return fmt.Errorf("invalid --listing %q: use auto, yes or no", *listing)
+		return fmt.Errorf("invalid --listing %q: use auto, yes or no", opts.listing)
 	}
 	addr, err := resolveAddr("")
 	if err != nil {
 		return err
 	}
-	status, body, err := apiRequest(addr, http.MethodPost, "/add", payloads.AddRequest{Path: *path, URL: *url, Bookmark: *bookmark, Listing: choice})
+	status, body, err := apiRequest(addr, http.MethodPost, "/add", payloads.AddRequest{Path: opts.path, URL: opts.url, Bookmark: opts.bookmark, Listing: choice})
 	if err != nil {
 		return err
 	}
@@ -226,28 +114,21 @@ func cmdAdd(args []string) error {
 // cmdAttach gives a URL source the bytes the app could not fetch: a page the human saved from their
 // browser (HTML or PDF) because the site asked for a login or a subscription. The URL stays the
 // address; the file becomes the snapshot.
-func cmdAttach(args []string) error {
-	fs := flag.NewFlagSet("attach", flag.ContinueOnError)
-	source := fs.String("source", "", "source hash (alternative to --url)")
-	url := fs.String("url", "", "URL of the source")
-	file := fs.String("file", "", "file to attach: .html, .pdf, .md or .txt")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if *file == "" {
+func runAttach(opts attachOptions) error {
+	if opts.file == "" {
 		return errors.New("attach requires --file")
 	}
-	if (*source == "") == (*url == "") {
+	if (opts.source == "") == (opts.url == "") {
 		return errors.New("attach requires exactly one of --source or --url")
 	}
-	hash := strings.ToLower(strings.TrimSpace(*source))
-	if *url != "" {
-		hash = entities.URLHash(strings.TrimSpace(*url))
+	hash := strings.ToLower(strings.TrimSpace(opts.source))
+	if opts.url != "" {
+		hash = entities.URLHash(strings.TrimSpace(opts.url))
 	}
 	if !entities.IsSHA256Hex(hash) {
 		return errors.New("attach needs a source hash or an absolute URL")
 	}
-	data, err := os.ReadFile(*file)
+	data, err := os.ReadFile(opts.file)
 	if err != nil {
 		return err
 	}
@@ -255,7 +136,7 @@ func cmdAttach(args []string) error {
 	if err != nil {
 		return err
 	}
-	status, body, err := apiUpload(addr, "/sources/"+hash+"/attach", "file", filepath.Base(*file), data)
+	status, body, err := apiUpload(addr, "/sources/"+hash+"/attach", "file", filepath.Base(opts.file), data)
 	if err != nil {
 		return err
 	}
@@ -272,19 +153,13 @@ func cmdAttach(args []string) error {
 
 // cmdRefetch tries the URL again for an attached snapshot. A readable page replaces the attachment;
 // a wall or a failure leaves it exactly as it was.
-func cmdRefetch(args []string) error {
-	fs := flag.NewFlagSet("refetch", flag.ContinueOnError)
-	source := fs.String("source", "", "source hash (alternative to --url)")
-	urlFlag := fs.String("url", "", "URL of the source")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if (*source == "") == (*urlFlag == "") {
+func runRefetch(opts refetchOptions) error {
+	if (opts.source == "") == (opts.url == "") {
 		return errors.New("refetch requires exactly one of --source or --url")
 	}
-	hash := strings.ToLower(strings.TrimSpace(*source))
-	if *urlFlag != "" {
-		hash = entities.URLHash(strings.TrimSpace(*urlFlag))
+	hash := strings.ToLower(strings.TrimSpace(opts.source))
+	if opts.url != "" {
+		hash = entities.URLHash(strings.TrimSpace(opts.url))
 	}
 	if !entities.IsSHA256Hex(hash) {
 		return errors.New("refetch needs a source hash or an absolute URL")
@@ -353,20 +228,14 @@ func apiUpload(addr, path, field, filename string, data []byte) (int, []byte, er
 	return resp.StatusCode, raw, nil
 }
 
-func cmdSources(args []string) error {
-	fs := flag.NewFlagSet("sources", flag.ContinueOnError)
-	kind := fs.String("kind", "", "filter by kind: md, pdf, txt, epub, url")
-	limit := fs.Int("limit", 200, "max rows")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
+func runSources(opts sourcesOptions) error {
 	addr, err := resolveAddr("")
 	if err != nil {
 		return err
 	}
-	query := fmt.Sprintf("/sources?limit=%d", *limit)
-	if *kind != "" {
-		query += "&kind=" + *kind
+	query := fmt.Sprintf("/sources?limit=%d", opts.limit)
+	if opts.kind != "" {
+		query += "&kind=" + opts.kind
 	}
 	status, body, err := apiRequest(addr, http.MethodGet, query, nil)
 	if err != nil {
@@ -389,20 +258,15 @@ func cmdSources(args []string) error {
 	return nil
 }
 
-func cmdTree(args []string) error {
-	fs := flag.NewFlagSet("tree", flag.ContinueOnError)
-	source := fs.String("source", "", "source hash")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if *source == "" {
+func runTree(opts treeOptions) error {
+	if opts.source == "" {
 		return errors.New("tree requires --source HASH")
 	}
 	addr, err := resolveAddr("")
 	if err != nil {
 		return err
 	}
-	status, body, err := apiRequest(addr, http.MethodGet, "/sources/"+*source+"/tree", nil)
+	status, body, err := apiRequest(addr, http.MethodGet, "/sources/"+opts.source+"/tree", nil)
 	if err != nil {
 		return err
 	}
@@ -424,20 +288,15 @@ func cmdTree(args []string) error {
 }
 
 // cmdReset throws a source's derivation away (tree, claims, pages) and starts it over.
-func cmdReset(args []string) error {
-	fs := flag.NewFlagSet("reset", flag.ContinueOnError)
-	source := fs.String("source", "", "source hash to reset")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if *source == "" {
+func runReset(opts resetOptions) error {
+	if opts.source == "" {
 		return errors.New("reset requires --source HASH")
 	}
 	addr, err := resolveAddr("")
 	if err != nil {
 		return err
 	}
-	status, body, err := apiRequest(addr, http.MethodPost, "/sources/"+*source+"/reset", nil)
+	status, body, err := apiRequest(addr, http.MethodPost, "/sources/"+opts.source+"/reset", nil)
 	if err != nil {
 		return err
 	}
@@ -448,11 +307,7 @@ func cmdReset(args []string) error {
 	return nil
 }
 
-func cmdPost(args []string, path, name string) error {
-	fs := flag.NewFlagSet(name, flag.ContinueOnError)
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
+func runPost(path, name string) error {
 	addr, err := resolveAddr("")
 	if err != nil {
 		return err
@@ -477,14 +332,9 @@ func truncate(s string, n int) string {
 
 // cmdModels lists the models the configured LLM endpoint serves, so you can pick
 // model_compile / model_reason.
-func cmdModels(args []string) error {
-	fs := flag.NewFlagSet("models", flag.ContinueOnError)
-	cfgPath := fs.String("config", "", "config file path")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	config.LoadDotEnv(config.DotEnvCandidates(*cfgPath)...)
-	cfg, err := config.Load(*cfgPath)
+func runModels(opts modelsOptions) error {
+	config.LoadDotEnv(config.DotEnvCandidates(opts.cfgPath)...)
+	cfg, err := config.Load(opts.cfgPath)
 	if err != nil {
 		return err
 	}
@@ -509,11 +359,7 @@ func cmdModels(args []string) error {
 	return nil
 }
 
-func cmdBranches(args []string) error {
-	fs := flag.NewFlagSet("branches", flag.ContinueOnError)
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
+func runBranches() error {
 	addr, err := resolveAddr("")
 	if err != nil {
 		return err
@@ -535,20 +381,14 @@ func cmdBranches(args []string) error {
 	return nil
 }
 
-func cmdAtoms(args []string) error {
-	fs := flag.NewFlagSet("atoms", flag.ContinueOnError)
-	branch := fs.String("topic", "", "filter by topic")
-	limit := fs.Int("limit", 200, "max rows")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
+func runAtoms(opts atomsOptions) error {
 	addr, err := resolveAddr("")
 	if err != nil {
 		return err
 	}
-	query := fmt.Sprintf("/atoms?limit=%d", *limit)
-	if *branch != "" {
-		query += "&topic=" + url.QueryEscape(*branch)
+	query := fmt.Sprintf("/atoms?limit=%d", opts.limit)
+	if opts.topic != "" {
+		query += "&topic=" + url.QueryEscape(opts.topic)
 	}
 	status, body, err := apiRequest(addr, http.MethodGet, query, nil)
 	if err != nil {
@@ -567,22 +407,16 @@ func cmdAtoms(args []string) error {
 	return nil
 }
 
-func cmdDistill(args []string) error {
-	fs := flag.NewFlagSet("distill", flag.ContinueOnError)
-	source := fs.String("source", "", "source hash to derive")
-	reset := fs.Bool("reset", false, "replace the source's previous derivation instead of continuing it")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if *source == "" {
+func runDistill(opts distillOptions) error {
+	if opts.source == "" {
 		return errors.New("distill requires --source HASH")
 	}
 	addr, err := resolveAddr("")
 	if err != nil {
 		return err
 	}
-	path := "/sources/" + *source + "/distill"
-	status, body, err := apiRequest(addr, http.MethodPost, path, payloads.DistillRequest{Reset: *reset})
+	path := "/sources/" + opts.source + "/distill"
+	status, body, err := apiRequest(addr, http.MethodPost, path, payloads.DistillRequest{Reset: opts.reset})
 	if err != nil {
 		return err
 	}
@@ -597,28 +431,22 @@ func cmdDistill(args []string) error {
 	return nil
 }
 
-func cmdRun(args []string) error {
-	fs := flag.NewFlagSet("run", flag.ContinueOnError)
-	id := fs.String("id", "", "run id")
-	asJSON := fs.Bool("json", false, "print raw JSON")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if *id == "" {
+func runRun(opts runOptions) error {
+	if opts.id == "" {
 		return errors.New("run requires --id ULID")
 	}
 	addr, err := resolveAddr("")
 	if err != nil {
 		return err
 	}
-	status, body, err := apiRequest(addr, http.MethodGet, "/runs/"+*id, nil)
+	status, body, err := apiRequest(addr, http.MethodGet, "/runs/"+opts.id, nil)
 	if err != nil {
 		return err
 	}
 	if status != http.StatusOK {
 		return fmt.Errorf("run failed: %s", string(body))
 	}
-	if *asJSON {
+	if opts.asJSON {
 		fmt.Println(string(body))
 		return nil
 	}
@@ -638,25 +466,17 @@ func cmdRun(args []string) error {
 	return nil
 }
 
-func cmdApp(args []string) error {
-	fs := flag.NewFlagSet("app", flag.ContinueOnError)
-	cfgPath := fs.String("config", "", "config file path")
-	headless := fs.Bool("headless", false, "run without the tray")
-	noOpen := fs.Bool("no-open", false, "start the service and the tray, but do not open a browser")
-	logLevel := fs.String("log-level", envOr("THOUGHT_KEEPER_LOG_LEVEL", "info"), "log level: debug|info|warn|error")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	log := logging.Setup(parseLevel(*logLevel))
-	if loaded := config.LoadDotEnv(config.DotEnvCandidates(*cfgPath)...); len(loaded) > 0 {
+func runApp(opts appOptions) error {
+	log := logging.Setup(parseLevel(opts.logLevel))
+	if loaded := config.LoadDotEnv(config.DotEnvCandidates(opts.cfgPath)...); len(loaded) > 0 {
 		log.Info("loaded .env", "files", loaded)
 	}
-	cfg, err := config.Load(*cfgPath)
+	cfg, err := config.Load(opts.cfgPath)
 	if err != nil {
 		return err
 	}
 	a, err := app.New(app.Options{
-		Config: cfg, Path: *cfgPath, Log: log, Headless: *headless, NoOpen: *noOpen,
+		Config: cfg, Path: opts.cfgPath, Log: log, Headless: opts.headless, NoOpen: opts.noOpen,
 	})
 	// Single instance: a second launch never starts a second engine — it hands the
 	// vault lock over and simply opens the running instance's UI.
@@ -711,13 +531,8 @@ func envOr(key, def string) string {
 }
 
 // cmdOpen opens the running instance's UI via the OS handler.
-func cmdOpen(args []string) error {
-	fs := flag.NewFlagSet("open", flag.ContinueOnError)
-	url := fs.String("url", "", "running instance address")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	addr, err := resolveAddr(*url)
+func runOpen(opts openOptions) error {
+	addr, err := resolveAddr(opts.url)
 	if err != nil {
 		return err
 	}
@@ -725,14 +540,8 @@ func cmdOpen(args []string) error {
 	return app.OpenUIAddress(addr)
 }
 
-func cmdStatus(args []string) error {
-	fs := flag.NewFlagSet("status", flag.ContinueOnError)
-	url := fs.String("url", "", "running instance address")
-	asJSON := fs.Bool("json", false, "print the raw JSON")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	addr, err := resolveAddr(*url)
+func runStatus(opts statusOptions) error {
+	addr, err := resolveAddr(opts.url)
 	if err != nil {
 		return err
 	}
@@ -754,7 +563,7 @@ func cmdStatus(args []string) error {
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("status request failed: %s: %s", resp.Status, string(body))
 	}
-	if *asJSON {
+	if opts.asJSON {
 		fmt.Println(string(body))
 		return nil
 	}
@@ -827,24 +636,17 @@ func resolveAddr(override string) (string, error) {
 	return "", errors.New("no running instance found (is Thought Keeper running?)")
 }
 
-func cmdSearch(args []string) error {
-	fs := flag.NewFlagSet("search", flag.ContinueOnError)
-	query := fs.String("query", "", "search query")
-	layer := fs.String("layer", "", "atoms | sources (default: atoms)")
-	limit := fs.Int("limit", 20, "max hits")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if *query == "" {
+func runSearch(opts searchOptions) error {
+	if opts.query == "" {
 		return errors.New("search requires --query")
 	}
 	addr, err := resolveAddr("")
 	if err != nil {
 		return err
 	}
-	path := fmt.Sprintf("/search?q=%s&limit=%d", url.QueryEscape(*query), *limit)
-	if *layer != "" {
-		path += "&layer=" + *layer
+	path := fmt.Sprintf("/search?q=%s&limit=%d", url.QueryEscape(opts.query), opts.limit)
+	if opts.layer != "" {
+		path += "&layer=" + opts.layer
 	}
 	code, body, err := apiRequest(addr, http.MethodGet, path, nil)
 	if err != nil {
@@ -863,21 +665,15 @@ func cmdSearch(args []string) error {
 	return nil
 }
 
-func cmdQuery(args []string) error {
-	fs := flag.NewFlagSet("query", flag.ContinueOnError)
-	question := fs.String("question", "", "question to ask the claims")
-	wait := fs.Bool("wait", false, "wait for the answer")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if *question == "" {
+func runQuery(opts queryOptions) error {
+	if opts.question == "" {
 		return errors.New("query requires --question")
 	}
 	addr, err := resolveAddr("")
 	if err != nil {
 		return err
 	}
-	code, body, err := apiRequest(addr, http.MethodPost, "/query", payloads.QueryRequest{Question: *question})
+	code, body, err := apiRequest(addr, http.MethodPost, "/query", payloads.QueryRequest{Question: opts.question})
 	if err != nil {
 		return err
 	}
@@ -888,7 +684,7 @@ func cmdQuery(args []string) error {
 	if err := json.Unmarshal(body, &res); err != nil {
 		return err
 	}
-	if !*wait {
+	if !opts.wait {
 		fmt.Println(res.RunID)
 		return nil
 	}
@@ -903,13 +699,7 @@ func cmdQuery(args []string) error {
 	return nil
 }
 
-func cmdLint(args []string) error {
-	fs := flag.NewFlagSet("lint", flag.ContinueOnError)
-	wait := fs.Bool("wait", false, "wait for the lint pass")
-	kind := fs.String("kind", "", "filter findings by kind")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
+func runLint(opts lintOptions) error {
 	addr, err := resolveAddr("")
 	if err != nil {
 		return err
@@ -925,14 +715,14 @@ func cmdLint(args []string) error {
 	if uErr := json.Unmarshal(body, &res); uErr != nil {
 		return fmt.Errorf("distill answer: %w", uErr)
 	}
-	if *wait {
+	if opts.wait {
 		if _, err := waitRun(addr, res.RunID); err != nil {
 			return err
 		}
 	}
 	path := "/lint/findings"
-	if *kind != "" {
-		path += "?kind=" + url.QueryEscape(*kind)
+	if opts.kind != "" {
+		path += "?kind=" + url.QueryEscape(opts.kind)
 	}
 	fc, fb, err := apiRequest(addr, http.MethodGet, path, nil)
 	if err != nil {
