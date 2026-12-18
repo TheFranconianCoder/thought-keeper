@@ -254,14 +254,13 @@
           <span class="recent-ask-main">
             <span class="recent-ask-title">{askDisplayTitle(ask)}</span>
             <span class="recent-ask-meta">
-              {#if !ask.automation}
-                {relTime(ask.updated_at)}{#if ask.tags?.length} · {/if}
+              {#if ask.automation}
+                <span class="recent-ask-rule"><Icon name="clock" size={10} /> {ask.automation.name}</span>{#if ask.tags?.length}{' · '}{/if}
+              {:else}
+                {relTime(ask.updated_at)}{#if ask.tags?.length}{' · '}{/if}
               {/if}
               {#if ask.tags?.length}
-                {ask.tags.slice(0, 2).join(' / ')}{#if ask.automation} · {/if}
-              {/if}
-              {#if ask.automation}
-                <span class="recent-ask-rule"><Icon name="clock" size={10} /> {ask.automation.name}</span>
+                {ask.tags.slice(0, 2).join(' / ')}
               {/if}
             </span>
           </span>

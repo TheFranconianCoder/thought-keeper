@@ -87,7 +87,8 @@ sits below the title as a quiet subtitle in the detail. An older answer without 
 one when it is first opened. A finished answer is **unseen** until the Ask list is opened, and a
 **scheduled question** — an automation in `automations/` — produces an ordinary saved Ask whose
 head names the rule and the absolute window it covered; a scheduled row shows its local creation
-date and time before the title. The composer offers **Schedule this question**, and the manager is an
+date and time before the title and puts its rule name first in the second line. The composer offers
+**Schedule this question**, and the manager is an
 overlay of Ask. A question can bound arrivals,
 material changes, or both, and the Sources list reads the same window. A source that arrived in the
 window is new, never updated. A source page's **Ask**

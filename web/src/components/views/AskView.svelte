@@ -304,16 +304,15 @@
                 <span class="saved-main">
                   <span class="saved-question">{askDisplayTitle(row.ask)}</span>
                   <span class="saved-time">
-                    {#if !row.ask.automation}
-                      {relTime(row.ask.updated_at)}{#if row.ask.tags?.length} · {/if}
-                    {/if}
-                    {#if row.ask.tags?.length}
-                      {row.ask.tags.slice(0, 2).join(' / ')}{#if row.ask.automation} · {/if}
-                    {/if}
                     {#if row.ask.automation}
                       <span class="saved-automation" use:tooltip={automationWindow(row.ask)}>
                         <Icon name="clock" size={10} /> {row.ask.automation.name}
-                      </span>
+                      </span>{#if row.ask.tags?.length}{' · '}{/if}
+                    {:else}
+                      {relTime(row.ask.updated_at)}{#if row.ask.tags?.length}{' · '}{/if}
+                    {/if}
+                    {#if row.ask.tags?.length}
+                      {row.ask.tags.slice(0, 2).join(' / ')}
                     {/if}
                   </span>
                 </span>
