@@ -717,8 +717,8 @@ about the marks is derived.
 
 One file per vault holds the **Ask seen watermark**: `asks_seen_at` is the answer batch (the
 finished answers the Ask list has not been opened on yet). An answer is **unseen** when its stored
-creation is later than `asks_seen_at`, whether a person or an automation asked it. The Start Ask
-statistic reads the same instant. Sources have no unseen batch.
+creation is later than `asks_seen_at`, whether a person or an automation asked it. The recent-ask
+rows on Start read the same instant. Sources have no unseen batch.
 
 ```markdown
 ---

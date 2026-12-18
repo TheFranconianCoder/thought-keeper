@@ -7,8 +7,8 @@
     refreshURLs,
     reindexVault,
     } from '../../lib/actions';
-  import { elapsed, relTime } from '../../lib/format';
-  import { i18n, n, t, tn } from '../../lib/i18n/index.svelte';
+  import { clockTime, elapsed, relTime } from '../../lib/format';
+  import { n, t, tn } from '../../lib/i18n/index.svelte';
   import { openConfig } from '../../lib/overlays';
   import { navigate, router, sourcePath } from '../../lib/router.svelte';
   import { connection } from '../../lib/stores/connection.svelte';
@@ -34,11 +34,7 @@
   const modelWindowNote = $derived.by(() => {
     const iso = system.pipeline?.model_window?.opens_at;
     if (!iso) return t('status.modelWindowNote', { time: '—' });
-    const parsed = Date.parse(iso);
-    const time = Number.isNaN(parsed)
-      ? iso
-      : new Date(parsed).toLocaleTimeString(i18n.locale, { hour: '2-digit', minute: '2-digit' });
-    return t('status.modelWindowNote', { time });
+    return t('status.modelWindowNote', { time: clockTime(iso) });
   });
 
 

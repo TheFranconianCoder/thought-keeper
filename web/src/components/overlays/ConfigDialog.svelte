@@ -441,7 +441,7 @@
       </div>
 
       {#if showsAdvanced}
-        <p class="config-notice notice notice--warn">
+        <p class="config-notice config-notice--advanced notice notice--warn">
           <Icon name="warning" size={14} />
           <span>{t('config.advancedNote')}</span>
         </p>
@@ -746,6 +746,10 @@
     line-height: 1.45;
   }
 
+  .config-notice--advanced {
+    margin-top: 10px;
+  }
+
   .config-toolbar {
     display: flex;
     flex: none;
@@ -811,7 +815,9 @@
 
   .section-name {
     position: sticky;
-    top: 0;
+    /* The body's 4px top padding would otherwise stay uncovered above the pinned title and let
+       scrolling rows show through in that strip. */
+    top: -4px;
     z-index: 1;
     margin: 0 0 4px;
     padding: 6px 0 5px;

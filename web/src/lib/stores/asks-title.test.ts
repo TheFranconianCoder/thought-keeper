@@ -16,7 +16,6 @@ afterEach(() => {
   globalThis.fetch = originalFetch;
   asks.items = [];
   asks.recent = [];
-  asks.unseen = null;
   asks.selected = null;
   asks.selectedId = '';
 });
@@ -34,7 +33,6 @@ describe('ask titles', () => {
     const untitled = row();
     asks.items = [untitled];
     asks.recent = [untitled];
-    asks.unseen = { count: 1, asks: [untitled] };
     asks.selectedId = 'a1';
     asks.selected = { ...untitled, answer: 'Caching stores a computed result.' };
     globalThis.fetch = vi.fn(
@@ -53,7 +51,6 @@ describe('ask titles', () => {
 
     expect(asks.items[0].title).toBe('Caching stores computed results');
     expect(asks.recent[0].title).toBe('Caching stores computed results');
-    expect(asks.unseen?.asks[0].title).toBe('Caching stores computed results');
     expect(asks.selected?.title).toBe('Caching stores computed results');
     expect(askDisplayTitle(asks.items[0])).toBe('Caching stores computed results');
     expect(vi.mocked(globalThis.fetch)).toHaveBeenCalledTimes(1);

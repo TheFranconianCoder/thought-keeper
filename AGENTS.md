@@ -60,15 +60,13 @@ its title, a wiki page's edit), which is shown beside the arrival but never orde
 **Sources list orders by activity**: the arrival, or the last time the page's readable content
 actually changed. A check that answered the same page is not an event, and neither is a drift below
 the materiality threshold: that snapshot is kept.
-**Start** is the front door: a vault-pulse line, an Ask box with the **eight latest asks** in a
-list, and three thin signals for what runs,
+**Start** is the front door: a vault-pulse line, an Ask box, three thin signals for what runs,
 what needs you and what waits in the read-later queue (open entries, the interests that queued them
-by name, the age of the oldest), all absent when quiet; then an **unseen in Ask** statistic — how
-many finished answers appeared since the Ask list was last opened, with a few chips carrying the
-derived titles (a scheduled answer names its rule) and the age of the oldest; it is absent when zero
-and settles nothing. The front door **summarizes** the batch and settles nothing: only opening the
-Ask list acknowledges it, so the statistic and the list's marks can never disagree. Never a
-session-restore card and
+by name, the age of the oldest), all absent when quiet, and a **Recently asked** block at the bottom
+with the **eight latest asks**. A recent-ask row carries the same unread dot as the Ask list, and a
+scheduled row shows its local creation date and time before the title. The front door **summarizes**
+the batch and settles nothing: only opening the Ask list acknowledges it, so its marks and the
+list's marks can never disagree. Never a session-restore card and
 never the newest-claims wall. A **wiki
 page** is user-authored Markdown with tags; saving it writes a source representation and runs the
 document pipeline from capture. The app also tags a page and a source
@@ -129,8 +127,8 @@ index table, no model, no second grouping. The **seen watermark** is the shared 
 record per vault, holding **one instant for the answer batch** (`asks_seen_at`), the finished
 answers the Ask list has not been opened on yet. Because the instant is shared, an answer read on
 one client is not unseen on another — no client id, no per-device file. Only opening the Ask list
-advances it, and a Start visit acknowledges nothing, which is why the front door always summarizes
-exactly the answers the list still marks. A finished answer whose creation is newer than
+advances it, and a Start visit acknowledges nothing, which is why the front door's recent-ask rows
+mark exactly the answers the list still marks. A finished answer whose creation is newer than
 `asks_seen_at` is **unseen**. The watermark settles forward only. Opening one item drops that row's
 mark in that window, in memory: the reader answered for one row, and the watermark, the batch and
 every other client stay as they were. Sources have no unseen batch and no **new** or **updated**

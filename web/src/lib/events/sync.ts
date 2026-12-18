@@ -264,9 +264,6 @@ function handleRun(data: Record<string, unknown>): void {
     // list is what turns a finished run into its saved row.
     schedule('asks');
     asks.observeRun(runID);
-    // The Start card counts the finished answer against the Ask watermark; it re-reads without a
-    // full list load.
-    void asks.refreshUnseen();
     return;
   }
   if (op === 'summary') {
@@ -365,10 +362,9 @@ function handleFrame(frame: StreamFrame): void {
       assistant.applyFrame(data);
       return;
     case 'automation':
-      // A rule was saved, or a run of it started/ended. The answer's batch may have grown too. The
-      // rule list is a coalesced state scope like any other; the unseen batch is re-read beside it.
+      // A rule was saved, or a run of it started/ended. The rule list is a coalesced state scope
+      // like any other; the ask list follows through its own revision.
       schedule('automations');
-      void asks.refreshUnseen();
       return;
     case 'reader':
       // Another client opened Ask: that answer batch is no longer unseen here. Only a forward move
@@ -413,7 +409,6 @@ export async function resyncAll(force = false): Promise<void> {
     refreshAskSeen(),
   ]);
   retryAskSeen();
-  void asks.refreshUnseen();
 
   await Promise.all([
     sourceDetailVisible() && sources.selectedHash ? sources.refresh() : Promise.resolve(),

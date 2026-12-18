@@ -24,5 +24,6 @@ batch remains valuable because a finished answer can land while the reader is el
 - **Legacy records are tolerated, not preserved ->** `sources_seen_at`, `seen_at` and
   `start_seen_at` are ignored on read and dropped by the next write. A source-only record has no
   Ask baseline.
-- **The front door still summarizes and settles nothing ->** Start keeps the unseen-answer card;
-  only opening the Ask list moves the watermark.
+- **The front door marks and settles nothing ->** Start's recent-ask rows carry the same unread
+  dot from the shared baseline; only opening the Ask list moves the watermark. There is no separate
+  unseen-answer card.

@@ -5,9 +5,9 @@ import { readSignal } from './read';
  * The reader's Ask seen watermark: ONE instant for the answer batch.
  *
  * The Ask list owns the batch — the finished answers it has not been opened on yet. The Start lens
- * summarizes it and settles nothing, so its statistic and the list's marks can never disagree. The
- * watermark is ONE per vault, never per client (`.thought-keeper/reader/seen.md`): the first client
- * that opens Ask acknowledges the batch for every client.
+ * marks its recent rows from it and settles nothing, so its marks and the list's can never disagree.
+ * The watermark is ONE per vault, never per client (`.thought-keeper/reader/seen.md`): the first
+ * client that opens Ask acknowledges the batch for every client.
  *
  * This module only decides WHEN to acknowledge. It keeps the active phase and the baseline in
  * memory; no client identity and no per-client storage exist.
@@ -37,7 +37,7 @@ interface Watermark {
 const emptyWatermark = (): Watermark => ({ since: '', seenAt: '', ack: 'idle' });
 
 export const askSeen = $state<{
-  /** The answer batch: what the Ask list has not been opened on yet. Start summarizes it. */
+  /** The answer batch: what the Ask list has not been opened on yet. Start's recent rows mark from it. */
   asks: Watermark;
   /** A visible window with recent input is running. */
   active: boolean;

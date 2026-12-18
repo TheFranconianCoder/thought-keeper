@@ -506,13 +506,6 @@ export interface AskAutomation {
   to?: string;
 }
 
-/** AskUnseen is the batch the Ask list has not been opened on. */
-export interface AskUnseen {
-  count: number;
-  asks: AskSummary[];
-  oldest_at?: string;
-}
-
 export interface SavedAsk extends AskSummary {
   answer: string;
 }

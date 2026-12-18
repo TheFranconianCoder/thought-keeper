@@ -3,12 +3,12 @@
   import { untrack } from 'svelte';
   import { api } from '../../lib/api';
   import type { QueueCounts, Source } from '../../lib/api/types';
-  import { relTime } from '../../lib/format';
+  import { clockTime, relTime, shortDate } from '../../lib/format';
   import { t, tn } from '../../lib/i18n/index.svelte';
   import { openAdd } from '../../lib/overlays';
   import { askPath, navigate, router, sourcePath } from '../../lib/router.svelte';
   import { pipelineLabel } from '../../lib/source-state';
-  import { askSeen } from '../../lib/ask-seen.svelte';
+  import { isAskNew } from '../../lib/ask-seen.svelte';
   import { asks, askDisplayTitle } from '../../lib/stores/asks.svelte';
   import { automations } from '../../lib/stores/automations.svelte';
   import { interests } from '../../lib/stores/interests.svelte';
@@ -27,10 +27,6 @@
 
   const status = $derived(system.status);
   const recentAsks = $derived(asks.recent.slice(0, 8));
-  // The answer batch the Ask list has not been opened on yet. It is a summary: Start settles
-  // nothing, and the card is absent when nothing is unseen.
-  const askBatch = $derived(asks.unseen);
-  const showAskCard = $derived((askBatch?.count ?? 0) > 0);
   const failedAutomations = $derived(
     automations.items.filter((item) => item.enabled && item.last_status === 'failed'),
   );
@@ -98,15 +94,11 @@
 
   $effect(() => {
     if (router.current.view !== 'home') return;
-    // The answer batch and the latest-ask list re-read when a run lands (revision) or the Ask list
-    // acknowledges it (the asks baseline). The card only summarizes, so this read writes nothing.
-    void askSeen.asks.since;
+    // The latest-ask list re-reads when a run lands (revision) or a scheduled rule changes. The
+    // rows mark unseen answers from the shared Ask baseline, so reading Start writes nothing.
     void asks.revision;
     void automations.revision;
-    untrack(() => {
-      void asks.refreshUnseen();
-      void asks.loadRecent();
-    });
+    untrack(() => void asks.loadRecent());
   });
 
   $effect(() => {
@@ -184,31 +176,6 @@
       </button>
     </form>
     <p class="ask-note">{t('home.askNote')}</p>
-    {#if recentAsks.length > 0}
-      <div class="recent-asks">
-        <div class="recent-asks-head">
-          <span class="mini-label">{t('home.recentQuestions')}</span>
-        </div>
-        {#each recentAsks as ask (ask.id)}
-          <button
-            class="recent-ask"
-            onclick={() => navigate(askPath(ask.id))}
-            use:tooltip={ask.title?.trim() ? ask.question : ''}
-          >
-            <Icon name="ask" size={14} />
-            <span class="recent-ask-main">
-              <span class="recent-ask-title">{askDisplayTitle(ask)}</span>
-              <span class="recent-ask-meta">
-                {relTime(ask.updated_at)}{#if ask.tags?.length} · {ask.tags.slice(0, 2).join(' / ')}{/if}
-                {#if ask.automation}
-                  · <span class="recent-ask-rule"><Icon name="clock" size={10} /> {ask.automation.name}</span>
-                {/if}
-              </span>
-            </span>
-          </button>
-        {/each}
-      </div>
-    {/if}
   </section>
 
   {#if live || needs.length > 0 || readLaterCount > 0}
@@ -264,36 +231,42 @@
     </section>
   {/if}
 
-  {#if showAskCard}
-    <section class="home-card home-asks" aria-label={t('home.unseenAsks')}>
-      <div class="card-head">
-        <h2>{t('home.unseenAsks')}</h2>
-        {#if askBatch?.oldest_at}
-          <span class="card-window">{t('home.unseenOldest', { age: relTime(askBatch.oldest_at) })}</span>
-        {/if}
-        <button class="card-cta" onclick={() => navigate('#/ask')}>
-          {t('home.openAsks')} <Icon name="chevronRight" size={12} />
-        </button>
+  {#if recentAsks.length > 0}
+    <section class="home-card recent-asks" aria-label={t('home.recentQuestions')}>
+      <div class="recent-asks-head">
+        <h2>{t('home.recentQuestions')}</h2>
       </div>
-      <div class="activity-group">
-        <div class="activity-head">
-          <span class="activity-count activity-count--new">{tn('home.newAnswers', askBatch?.count ?? 0)}</span>
-        </div>
-        <div class="activity-chips">
-          {#each askBatch?.asks ?? [] as ask (ask.id)}
-            <button class="source-chip" use:tooltip={ask.question} onclick={() => navigate(askPath(ask.id))}>
-              <Icon name="ask" size={12} />
-              <span class="source-chip-name">{askDisplayTitle(ask)}</span>
-              {#if ask.automation}<span class="ask-rule">{ask.automation.name}</span>{/if}
-            </button>
-          {/each}
-          {#if (askBatch?.count ?? 0) > (askBatch?.asks?.length ?? 0)}
-            <span class="activity-more">
-              {t('home.moreSources', { count: (askBatch?.count ?? 0) - (askBatch?.asks?.length ?? 0) })}
-            </span>
+      {#each recentAsks as ask (ask.id)}
+        <button
+          class="recent-ask"
+          onclick={() => navigate(askPath(ask.id))}
+          use:tooltip={ask.title?.trim() ? ask.question : ''}
+        >
+          {#if isAskNew(ask)}<span class="new-dot" aria-hidden="true"></span>{/if}
+          {#if ask.automation}
+            <time class="recent-ask-when" datetime={ask.created_at}>
+              <span>{shortDate(ask.created_at)}</span>
+              <span>{clockTime(ask.created_at)}</span>
+            </time>
+          {:else}
+            <Icon name="ask" size={14} />
           {/if}
-        </div>
-      </div>
+          <span class="recent-ask-main">
+            <span class="recent-ask-title">{askDisplayTitle(ask)}</span>
+            <span class="recent-ask-meta">
+              {#if !ask.automation}
+                {relTime(ask.updated_at)}{#if ask.tags?.length} · {/if}
+              {/if}
+              {#if ask.tags?.length}
+                {ask.tags.slice(0, 2).join(' / ')}{#if ask.automation} · {/if}
+              {/if}
+              {#if ask.automation}
+                <span class="recent-ask-rule"><Icon name="clock" size={10} /> {ask.automation.name}</span>
+              {/if}
+            </span>
+          </span>
+        </button>
+      {/each}
     </section>
   {/if}
 </div>
@@ -356,22 +329,19 @@
   }
 
   .recent-asks {
-    margin-top: 13px;
-    padding-top: 10px;
-    border-top: 1px solid var(--line);
+    margin-top: 14px;
   }
 
   .recent-asks-head {
-    margin-bottom: 3px;
+    margin-bottom: 4px;
   }
 
-  .mini-label {
-    margin-right: 3px;
-    color: var(--faint);
-    font-size: 10.5px;
-    font-weight: 650;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
+  .recent-asks-head h2 {
+    margin: 0;
+    color: var(--ink);
+    font-size: 13.5px;
+    font-weight: 600;
+    letter-spacing: 0.01em;
   }
 
   .recent-ask {
@@ -396,6 +366,35 @@
   .recent-ask :global(.ico) {
     flex: none;
     color: var(--muted);
+  }
+
+  .recent-ask-when {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    gap: 1px;
+    color: var(--faint);
+    font-size: 10.5px;
+    font-variant-numeric: tabular-nums;
+    line-height: 1.3;
+    text-align: left;
+    white-space: nowrap;
+  }
+
+  .recent-ask-when span:first-child {
+    color: var(--muted);
+    font-weight: 550;
+  }
+
+  .new-dot {
+    flex: none;
+    width: 6px;
+    height: 6px;
+    margin-right: -3px;
+    border-radius: 50%;
+    background: var(--accent);
   }
 
   .recent-ask:hover .recent-ask-title {
@@ -550,131 +549,6 @@
     border-radius: var(--radius);
     background: var(--bg-elevated);
     box-shadow: var(--shadow-1);
-  }
-
-  .card-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 4px 8px;
-    margin-bottom: 8px;
-  }
-
-  .card-head h2 {
-    margin: 0;
-    color: var(--ink);
-    font-size: 13.5px;
-    font-weight: 600;
-    letter-spacing: 0.01em;
-  }
-
-  /* Where the batch starts, said instead of assumed: everything above happened after it. */
-  .card-window {
-    color: var(--faint);
-    font-size: 11px;
-    letter-spacing: 0.01em;
-  }
-
-  /* The way into the list the card summarizes. The rows there carry the marks for this phase. */
-  .card-cta {
-    display: inline-flex;
-    align-items: center;
-    gap: 2px;
-    margin-left: auto;
-    padding: 0;
-    border: 0;
-    background: none;
-    color: var(--muted);
-    font: inherit;
-    font-size: 11.5px;
-    cursor: pointer;
-  }
-
-  .card-cta:hover {
-    color: var(--accent);
-    text-decoration: underline;
-  }
-
-  /* The statistic is two quiet groups, not two cards: a count and the names that make it concrete.
-     A group with nothing to say is absent, so the card never shows an empty half. */
-  .activity-group {
-    padding: 9px 0 2px;
-    border-top: 1px solid var(--line);
-  }
-
-  .activity-group:first-of-type {
-    padding-top: 2px;
-    border-top: 0;
-  }
-
-  .activity-head {
-    display: flex;
-    align-items: baseline;
-    gap: 8px;
-    margin-bottom: 6px;
-  }
-
-  .activity-count {
-    font-size: 13px;
-    font-weight: 600;
-  }
-
-  .activity-count--new {
-    color: var(--accent);
-  }
-
-  .activity-chips {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 5px;
-  }
-
-  .source-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    max-width: 100%;
-    padding: 3px 8px;
-    border: 1px solid var(--line);
-    border-radius: 999px;
-    background: var(--bg-muted);
-    color: var(--ink-2);
-    font: inherit;
-    font-size: 11.5px;
-    line-height: 1.4;
-  }
-
-  .source-chip:hover {
-    border-color: var(--line-strong);
-    background: var(--bg-hover);
-    color: var(--ink);
-  }
-
-  .source-chip :global(.ico) {
-    flex: none;
-    color: var(--faint);
-  }
-
-  .source-chip-name {
-    min-width: 0;
-    max-width: 24ch;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .ask-rule {
-    flex: none;
-    padding-left: 6px;
-    border-left: 1px solid var(--line);
-    color: var(--info);
-    font-size: 10.5px;
-  }
-
-  .activity-more {
-    color: var(--faint);
-    font-size: 11.5px;
   }
 
   .onboarding {

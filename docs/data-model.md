@@ -167,9 +167,9 @@ index keeps **one** connection — every connection to `:memory:` is a separate 
   never stored, never a tag
 - **unseen ask** = a finished answer whose `created_at` is later than `asks_seen_at`. The watermark
   is one file record that only the Ask visit advances, to the newest stored creation; the Start
-  statistic counts the same batch, so the summary and the rows agree. The comparison is client-side
-  on the instants the payload already carries. Sources have no unseen mark and no source watermark;
-  the **Updated** filter is the stored `url_changed_at` fact, not a seen comparison
+  recent-ask rows read the same instant, so the front door and the list agree. The comparison is
+  client-side on the instants the payload already carries. Sources have no unseen mark and no source
+  watermark; the **Updated** filter is the stored `url_changed_at` fact, not a seen comparison
 - `graph` = cluster membership + provenance edges (source node → atom)
 - `atom_count` of a source counts **resolvable** claims, never provenance rows alone
 - the fourth light of a source is derived from its claims and their memberships, never stored

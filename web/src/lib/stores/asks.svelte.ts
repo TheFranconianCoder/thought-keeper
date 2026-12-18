@@ -1,10 +1,9 @@
 import { api } from '../api';
 import { humanError } from '../api/errors';
-import type { AskSummary, AskUnseen, Run, SavedAsk } from '../api/types';
+import type { AskSummary, Run, SavedAsk } from '../api/types';
 import { askPath, askSourcePath, navigate, router } from '../router.svelte';
 import { firstLine } from '../format';
 import { t } from '../i18n/index.svelte';
-import { askSeen } from '../ask-seen.svelte';
 
 const RUN_POLL_MS = 900;
 const RUN_TIMEOUT_MS = 5 * 60_000;
@@ -42,14 +41,12 @@ class AsksStore {
   /** Questions in flight, newest first. A failed run stays until it is dismissed or retried. */
   pending = $state<PendingAsk[]>([]);
 
-  /** The three latest saved questions, for the Start lens. The Ask lens owns the full list; the
-   *  front door must not read a page of fifty to show three. */
+  /** The latest saved questions, for the Start lens. The Ask lens owns the full list; the front
+   *  door must not read a page of fifty to show eight. */
   recent = $state<AskSummary[]>([]);
   private recentLoaded = false;
 
-  /** The batch the Ask list has not been opened on yet: the Start card's count and its chips. */
-  unseen = $state<AskUnseen | null>(null);
-  /** revision moves when a finished answer lands, so the Start card re-reads without a full list. */
+  /** revision moves when a finished answer lands, so the Start list re-reads without a full load. */
   revision = $state(0);
 
   private listSeq = 0;
@@ -88,21 +85,6 @@ class AsksStore {
       this.recentLoaded = true;
     } catch {
       /* the front door stays as it was */
-    }
-  }
-
-  /** refreshUnseen re-reads the answer batch against the Ask watermark. An empty baseline means the
-   *  vault has not been acknowledged yet, so nothing is unseen. */
-  async refreshUnseen(): Promise<void> {
-    const since = askSeen.asks.since;
-    if (!since) {
-      this.unseen = null;
-      return;
-    }
-    try {
-      this.unseen = await api.asksUnseen(since);
-    } catch {
-      /* the card keeps what it has; the stream and the next read try again */
     }
   }
 
@@ -152,12 +134,6 @@ class AsksStore {
   private applyTitle(id: string, title: string): void {
     this.items = this.items.map((ask) => (ask.id === id ? { ...ask, title } : ask));
     this.recent = this.recent.map((ask) => (ask.id === id ? { ...ask, title } : ask));
-    if (this.unseen) {
-      this.unseen = {
-        ...this.unseen,
-        asks: this.unseen.asks.map((ask) => (ask.id === id ? { ...ask, title } : ask)),
-      };
-    }
     if (this.selected?.id === id) this.selected = { ...this.selected, title };
   }
 
@@ -315,7 +291,6 @@ class AsksStore {
     await this.load();
     if (this.recentLoaded) await this.loadRecent();
     if (this.selectedId) await this.open(this.selectedId);
-    await this.refreshUnseen();
   }
 }
 

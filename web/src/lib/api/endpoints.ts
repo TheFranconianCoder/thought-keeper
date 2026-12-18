@@ -1,7 +1,6 @@
 import { json, request, requestText } from './client';
 import type {
   AskList,
-  AskUnseen,
   Atom,
   AtomDuplicates,
   AtomList,
@@ -211,9 +210,6 @@ export const api = {
 
   // ── Ask ────────────────────────────────────────────────────────────────
   asks: (limit = 50) => request<AskList>(withQuery('/asks', { limit })),
-  /** asksUnseen asks for the batch created after the Ask list's watermark. */
-  asksUnseen: (since: string, limit = 8, signal?: AbortSignal) =>
-    request<AskUnseen>(withQuery('/asks/unseen', { since, limit }), { signal }),
   ask: (id: string) => request<SavedAsk>(`/asks/${enc(id)}`),
   /** ensureAskTitle derives and stores a missing title from the stored answer; idempotent. */
   ensureAskTitle: (id: string) =>
