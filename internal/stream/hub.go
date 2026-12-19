@@ -3,11 +3,11 @@
 //
 // The hub distinguishes two kinds of events, and that distinction is the whole point:
 //
-//   - STATE events (`run`, `source`, `clusters`, `findings`, `urls`, `reader`, `automation`) tell
+//   - STATE events (`run`, `source`, `clusters`, `findings`, `urls`, `ask`, `automation`) tell
 //     the client that a container changed. They are NEVER dropped. Because the client reacts by
 //     re-reading that container from the API, only the newest event of a type carries information —
-//     so they coalesce per type instead of queueing up. `reader` is the exception inside that group:
-//     it carries one instant per batch, so it coalesces per batch (`reader#sources`, `reader#asks`).
+//     so they coalesce per type instead of queueing up. `ask` is keyed by the answer's id, because
+//     opening two answers in quick succession must clear both rows in a lagging window.
 //   - Progress events coalesce per source (they are counts the client merges), and log
 //     lines are a live tail: when a subscriber falls behind, old lines fall off the front.
 //
@@ -33,8 +33,8 @@ const (
 	// maxLogLines bounds how far behind a subscriber may fall on the live log tail.
 	maxLogLines = 256
 	// maxStateEvents bounds the coalesced queue. With six per-type containers, one slot per
-	// reader batch and one progress slot per source this is generous; hitting it drops the
-	// oldest slot, never the newest.
+	// opened Ask and one progress slot per source this is generous; hitting it drops the oldest
+	// slot, never the newest.
 	maxStateEvents = 128
 )
 
@@ -92,17 +92,15 @@ func coalesceKey(typ string, data any) string {
 		// An `automation` frame makes the client re-read the whole rule list, so the newest
 		// frame subsumes the older ones.
 		return typ
-	case "reader":
-		// Reader carries one instant per batch, and no batch subsumes the other: coalescing the
-		// two would swallow one list's settle for a lagging subscriber. Key the frame by its
-		// batch, like `progress` by hash and `command` by id; two frames of the SAME batch
-		// still coalesce to the newer instant.
+	case "ask":
+		// One opened answer clears one row. Key by the answer's id, like `progress` by hash and
+		// `command` by id, so two answers opened in quick succession both reach a lagging window.
 		if m, ok := data.(map[string]any); ok {
-			if scope, ok := m["scope"].(string); ok && scope != "" {
-				return "reader#" + scope
+			if id, ok := m["id"].(string); ok && id != "" {
+				return "ask#" + id
 			}
 		}
-		return "reader"
+		return "ask"
 	case "progress":
 		if m, ok := data.(map[string]any); ok {
 			if hash, ok := m["hash"].(string); ok {

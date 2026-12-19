@@ -12,7 +12,6 @@
   import { scrollTopTarget } from '../../lib/scroll-top.svelte';
   import { asks, askDisplayTitle, type PendingAsk } from '../../lib/stores/asks.svelte';
   import { automations } from '../../lib/stores/automations.svelte';
-  import { activateAsks, askSeen, isAskNew, markAskOpened } from '../../lib/ask-seen.svelte';
   import { openAutomations } from '../../lib/overlays';
   import { visibleCloud } from '../../lib/cloud';
   import { claims } from '../../lib/stores/claims.svelte';
@@ -42,11 +41,6 @@
 
   let question = $state('');
   let tagFilter = $state('');
-  // The list pane is rendered on the wide layout even when one answer is open. Only a view that
-  // actually shows the list settles the answer batch; a narrow detail-only view answers for one row.
-  let wide = $state(
-    typeof window === 'undefined' ? true : window.matchMedia('(min-width: 861px)').matches,
-  );
 
   const tagCloud = $derived.by(() => {
     const counts = new Map<string, number>();
@@ -94,34 +88,6 @@
   });
 
   $effect(() => {
-    const mq = window.matchMedia('(min-width: 861px)');
-    const onChange = (): void => {
-      wide = mq.matches;
-    };
-    onChange();
-    mq.addEventListener('change', onChange);
-    return () => mq.removeEventListener('change', onChange);
-  });
-
-  $effect(() => {
-    // The list is the one lens that settles the answer batch: opening the front door only summarizes
-    // the batch, and a narrow detail-only view answers for one row. Track the presence
-    // preconditions, so a phase that becomes active again (or the single-window election resolving
-    // after mount) retries the acknowledgment instead of leaving the rows marked.
-    if (route.view !== 'ask') return;
-    if (!route.id || wide) {
-      if (askSeen.primary && askSeen.active && askSeen.asks.ack === 'idle') void activateAsks();
-    }
-  });
-
-  // Opening one answer is the reader's answer for that row: its mark drops in memory. On the wide
-  // layout the list itself already settled the batch.
-  $effect(() => {
-    const id = selected?.id ?? '';
-    if (id) untrack(() => markAskOpened(id));
-  });
-
-  $effect(() => {
     const hash = routeSource;
     if (hash) untrack(() => void ensureSourceName(hash));
   });
@@ -163,7 +129,6 @@
   }
 
   function openSaved(id: string): void {
-    markAskOpened(id);
     navigate(askPath(id));
   }
 
@@ -290,9 +255,9 @@
               {/if}
             </div>
           {:else}
-            <div class="saved-row" class:active={selected?.id === row.ask.id} class:is-new={isAskNew(row.ask)}>
+            <div class="saved-row" class:active={selected?.id === row.ask.id} class:is-new={row.ask.unread}>
               <button class="saved-open" onclick={() => openSaved(row.ask.id)}>
-                {#if isAskNew(row.ask)}<span class="new-dot" aria-hidden="true"></span>{/if}
+                {#if row.ask.unread}<span class="new-dot" aria-hidden="true"></span>{/if}
                 {#if row.ask.automation}
                   <time class="saved-when" datetime={row.ask.created_at}>
                     <span>{shortDate(row.ask.created_at)}</span>
@@ -637,6 +602,7 @@
     overflow: hidden;
     color: var(--faint);
     font-size: 11.5px;
+    line-height: 1.4;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
@@ -651,9 +617,6 @@
   }
 
   .saved-automation {
-    display: inline-flex;
-    align-items: center;
-    gap: 3px;
     color: var(--info);
   }
 

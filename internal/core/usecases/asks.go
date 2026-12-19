@@ -4,7 +4,6 @@ import (
 	"context"
 	"log/slog"
 	"strings"
-	"time"
 
 	"github.com/oklog/ulid/v2"
 
@@ -91,39 +90,17 @@ func (uc Asks) Delete(ctx context.Context, id ulid.ULID) error {
 	return uc.Store.Delete(ctx, id)
 }
 
-// AskUnseen is the Start card's batch: how many finished answers the Ask list has not been opened
-// on, the newest page of them and the oldest creation that makes the count concrete.
-type AskUnseen struct {
-	Count    int
-	Asks     []partialentities.PartialUnseenAsk
-	OldestAt time.Time
-}
+// AskReadMarker clears the unread flag of one saved Ask. It is idempotent and reports whether the
+// record changed.
+type AskReadMarker func(ctx context.Context, id ulid.ULID) (partialentities.PartialAsk, bool, error)
 
-// AskUnseenLister answers the unseen batch. A handler holds this value; nil means the feature is
-// not wired.
-type AskUnseenLister func(ctx context.Context, since time.Time, limit int) (AskUnseen, error)
-
-// Unseen returns the answers created strictly after since.
-func (uc Asks) Unseen(ctx context.Context, since time.Time, limit int) (AskUnseen, error) {
-	batch, err := uc.Store.CreatedSince(ctx, since, limit)
+// MarkRead marks one opened answer as read. The record is never recreated and UpdatedAt is kept.
+func (uc Asks) MarkRead(ctx context.Context, id ulid.ULID) (partialentities.PartialAsk, bool, error) {
+	a, changed, err := uc.Store.MarkRead(ctx, id)
 	if err != nil {
-		return AskUnseen{}, err
+		return partialentities.PartialAsk{}, false, err
 	}
-	out := AskUnseen{
-		Count:    batch.Count,
-		Asks:     make([]partialentities.PartialUnseenAsk, 0, len(batch.Asks)),
-		OldestAt: batch.Oldest,
-	}
-	for _, a := range batch.Asks {
-		item := partialentities.PartialUnseenAsk{
-			ID: a.ID, Title: a.Title, Question: a.Question, CreatedAt: a.CreatedAt,
-		}
-		if a.Automation != nil {
-			item.Automation = uc.automation(ctx, *a.Automation)
-		}
-		out.Asks = append(out.Asks, item)
-	}
-	return out, nil
+	return uc.toPartial(ctx, a), changed, nil
 }
 
 // toPartial maps one record to its DTO, resolving the automation name and deriving tags if needed.
@@ -134,7 +111,7 @@ func (uc Asks) toPartial(ctx context.Context, a entities.Ask) partialentities.Pa
 	}
 	out := partialentities.PartialAsk{
 		ID: a.ID, Title: a.Title, Question: a.Question, Answer: a.Answer, Tags: tags,
-		Source: a.Source, CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt,
+		Source: a.Source, Unread: a.Unread, CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt,
 	}
 	if a.Automation != nil {
 		out.Automation = uc.automation(ctx, *a.Automation)

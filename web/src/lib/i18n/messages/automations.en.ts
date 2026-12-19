@@ -2,7 +2,7 @@
 export const automationsEn: Record<string, string> = {
   'automations.title': 'Scheduled questions',
   'automations.description':
-    'A rule asks its question at a chosen time and keeps the answer as a saved query. An answer stays unseen until you open Ask.',
+    'A rule asks its question at a chosen time and keeps the answer as a saved query. An answer stays unread until you open it.',
   'automations.new': 'New scheduled question',
   'automations.newTitle': 'New scheduled question',
   'automations.editTitle': 'Edit scheduled question',

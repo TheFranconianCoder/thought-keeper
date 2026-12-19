@@ -15,6 +15,7 @@ type PartialAsk struct {
 	Tags       []string
 	Source     string
 	Automation *PartialAskAutomation
+	Unread     bool
 	CreatedAt  time.Time
 	UpdatedAt  time.Time
 }
@@ -26,13 +27,4 @@ type PartialAskAutomation struct {
 	Name string
 	From time.Time
 	To   time.Time
-}
-
-// PartialUnseenAsk is one answer in the Start card's unseen batch.
-type PartialUnseenAsk struct {
-	ID         ulid.ULID
-	Title      string
-	Question   string
-	Automation *PartialAskAutomation
-	CreatedAt  time.Time
 }

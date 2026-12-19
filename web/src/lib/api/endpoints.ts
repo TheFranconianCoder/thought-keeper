@@ -24,8 +24,6 @@ import type {
   InterestPreview,
   InterestRequest,
   Pipeline,
-  ReaderActivation,
-  ReaderState,
   RebuildTreeResult,
   ReconcileResult,
   RefetchResult,
@@ -70,14 +68,6 @@ export const api = {
     request<ConfigWriteResult>('/config', json('PUT', { values })),
   /** reloadConfig applies the file as it is on disk (the SSH-edit path). */
   reloadConfig: () => request<ConfigWriteResult>('/config/reload', { method: 'POST' }),
-
-  // ── Reader ─────────────────────────────────────────────────────────────
-  /** reader reads the Ask seen watermark without acknowledging anything (a resync). */
-  reader: (signal?: AbortSignal) => request<ReaderState>('/reader', { signal }),
-  /** readerActive answers the Ask list that became active with its baseline and settles the answer
-   *  batch for every client. Opening Start settles nothing: the front door only summarizes it. */
-  readerActive: (signal?: AbortSignal) =>
-    request<ReaderActivation>('/reader/active', { method: 'POST', signal }),
 
   // ── Sources ────────────────────────────────────────────────────────────
   sources: (filter: SourceListFilter = {}, limit = 200, offset = 0, signal?: AbortSignal) =>
@@ -211,6 +201,9 @@ export const api = {
   // ── Ask ────────────────────────────────────────────────────────────────
   asks: (limit = 50) => request<AskList>(withQuery('/asks', { limit })),
   ask: (id: string) => request<SavedAsk>(`/asks/${enc(id)}`),
+  /** markAskRead clears the unread flag of an opened answer; idempotent. */
+  markAskRead: (id: string) =>
+    request<SavedAsk>(`/asks/${enc(id)}/read`, { method: 'POST' }),
   /** ensureAskTitle derives and stores a missing title from the stored answer; idempotent. */
   ensureAskTitle: (id: string) =>
     request<SavedAsk>(`/asks/${enc(id)}/title`, { method: 'POST' }),

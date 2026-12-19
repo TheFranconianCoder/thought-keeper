@@ -7,11 +7,8 @@ const CHANNEL = 'thought-keeper-ui';
 let channel: BroadcastChannel | null = null;
 let claimed = false;
 
-export function claimWindow(onDuplicate: () => void, onPrimary?: () => void): void {
-  if (typeof BroadcastChannel === 'undefined') {
-    onPrimary?.();
-    return;
-  }
+export function claimWindow(onDuplicate: () => void): void {
+  if (typeof BroadcastChannel === 'undefined') return;
 
   channel = new BroadcastChannel(CHANNEL);
   let primarySeen = false;
@@ -41,7 +38,6 @@ export function claimWindow(onDuplicate: () => void, onPrimary?: () => void): vo
       return;
     }
     claimed = true;
-    onPrimary?.();
   }, 250);
 }
 

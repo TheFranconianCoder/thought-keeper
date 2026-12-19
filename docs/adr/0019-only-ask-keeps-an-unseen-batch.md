@@ -2,7 +2,8 @@
 
 ## Status
 
-Accepted (2026-12-16)
+Accepted (2026-12-16). Superseded by [0021](0021-unread-is-a-flag-on-the-answer.md): unread is a
+flag on the answer.
 
 ## Context
 

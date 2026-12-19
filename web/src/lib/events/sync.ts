@@ -11,7 +11,6 @@ import { wiki } from '../stores/wiki.svelte';
 import { asks } from '../stores/asks.svelte';
 import { automations } from '../stores/automations.svelte';
 import { assistant } from '../stores/assistant.svelte';
-import { applySharedSeen, refreshAskSeen, retryAskSeen } from '../ask-seen.svelte';
 import { checkForUpdate } from '../update.svelte';
 
 /**
@@ -366,11 +365,12 @@ function handleFrame(frame: StreamFrame): void {
       // like any other; the ask list follows through its own revision.
       schedule('automations');
       return;
-    case 'reader':
-      // Another client opened Ask: that answer batch is no longer unseen here. Only a forward move
-      // is applied.
-      applySharedSeen(String(data.seen_at ?? ''));
+    case 'ask': {
+      // Another window (or the phone) opened this answer: clear its row mark locally.
+      const id = String(data.id ?? '');
+      if (id && data.unread === false) asks.applyRead(id);
       return;
+    }
     default:
       // Forward compatibility: unknown event types are ignored, never guessed at.
       return;
@@ -404,11 +404,7 @@ export async function resyncAll(force = false): Promise<void> {
     asks.load(),
     interests.load(true),
     automations.load(true),
-    // A reconnect may have missed a `reader` frame; a failed acknowledgment gets another chance
-    // (the visible Start/Sources view calls it when `ack` returns to idle).
-    refreshAskSeen(),
   ]);
-  retryAskSeen();
 
   await Promise.all([
     sourceDetailVisible() && sources.selectedHash ? sources.refresh() : Promise.resolve(),

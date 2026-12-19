@@ -30,7 +30,6 @@ import (
 	"github.com/TheFranconianCoder/thought-keeper/internal/infrastructure/objects"
 	"github.com/TheFranconianCoder/thought-keeper/internal/infrastructure/persistence"
 	"github.com/TheFranconianCoder/thought-keeper/internal/infrastructure/persistence/sqlc"
-	"github.com/TheFranconianCoder/thought-keeper/internal/infrastructure/reader"
 	"github.com/TheFranconianCoder/thought-keeper/internal/infrastructure/sourcelog"
 	"github.com/TheFranconianCoder/thought-keeper/internal/infrastructure/sourcemeta"
 	treeStore "github.com/TheFranconianCoder/thought-keeper/internal/infrastructure/tree"
@@ -167,7 +166,6 @@ func Build(
 	searchRepo := sqlc.NewSearchRepository(db, persistence.HasFTS5(db))
 	commandStore := commands.New(cfg.CommandsDir())
 	clock := gateways.SystemClock{}
-	readerState := &usecases.Reader{Store: reader.New(cfg.ReaderDir()), Asks: askStore, Clock: clock}
 	runner := gateways.ExecRunner{}
 	pdfAvailable := runner.Available(cfg.PDF.TextTool)
 	ocrAvailable := runner.Available(cfg.OCR.Rasterizer) && runner.Available(cfg.OCR.Tesseract)
@@ -518,13 +516,10 @@ func Build(
 			Lister: readLater.Interests, Saver: readLater.SaveInterest, Deleter: readLater.DeleteInterest,
 			Previewer: readLater.PreviewInterest, Rejecter: readLater.RejectInterest,
 		},
-		Reader: handlers.ReaderHandler{
-			State: readerState.State, Activator: readerState.Activate, Notifier: hub,
-		},
 		Search: handlers.SearchHandler{Search: query.Search},
 		Asks: handlers.AskHandler{
 			Lister: asks.List, Getter: asks.Get, Deleter: asks.Delete,
-			TitleEnsurer: asks.EnsureTitle, UnseenLister: asks.Unseen,
+			TitleEnsurer: asks.EnsureTitle, ReadMarker: asks.MarkRead, Notifier: hub,
 		},
 		Automations: handlers.AutomationHandler{
 			Lister: automationsUC.List, Saver: automationsUC.Save,

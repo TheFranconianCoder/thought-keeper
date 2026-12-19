@@ -16,8 +16,6 @@ the stable `WikiHash`); topics by name.** Long operations return a run id.
 | `GET` | `/api/v1/config` | The RUNNING configuration for the Config overlay: `path` (the resolved machine file), `vault_path` (the vault's own file, `<vault>/vault.yaml`), `vault_exists` (the vault carries one), `exists` (false = no machine file), `changed` (the file on disk differs from what the process runs, compared by effective value), `error` (a broken file; the running values are still listed) and `sections` in struct order. Each field carries `key` (the dotted YAML path), `kind` (`string`, `bool`, `int`, `float`, `duration`, `list`, `map`, `path` or `tool`), `value`, `resolved` (for a path or tool: the absolute directory or binary the process uses; empty when a tool is not found), `lookup` (for a tool: the name searched on PATH — `lightpanda` when `browser.path` is empty), `source` (`file` means the machine's YAML, `vault` the vault's own file, `environment` or `default`), `scope` (`vault` when the knob is stored in the vault's file, `machine` otherwise), `env` (the variable that decided an environment value), `restart` (true when a change would need a new process), `writable` (true for either writable set; an environment-owned value is still refused), `tier` (`basic` for the curated set, `advanced` for the expert set behind the overlay's reveal, absent when read-only), and `options` for an enumeration. Secrets never leave the process: `openai.api_key` has `value: null` and `set`, and `openai.headers` names the header NAMES only |
 | `PUT` | `/api/v1/config` | Write a patch (`{values:{key:value,…}}`) and apply it in the running process. Only the two writable sets are accepted (the curated set and Advanced); a key outside them or an environment-owned value is `400 invalid_body`, a value `Validate` rejects is `422 unparsed`. The right file is written first — a vault-scoped key to `<vault>/vault.yaml`, everything else to the machine's config (comments preserved, `${VAR}` kept as a reference, `<file>.bak`, merged result validated before either file is replaced) — then the apply is queued behind the exclusive gate — the answer is `202 {queued:true, config}` with the RUNNING view, which still shows `changed:true` until the swap lands |
 | `POST` | `/api/v1/config/reload` | Apply the file as it is on disk (an edit over SSH), without a restart. `202 {queued:true, config}` |
-| `GET` | `/api/v1/reader` | The **Ask seen watermark**: `{asks_seen_at}` (RFC3339, absent until the answer batch is acknowledged). `asks_seen_at` names the finished answers the Ask list has not been opened on yet. It answers the Ask list's **unseen** marks and the recent-ask rows on Start. One record per vault (`<vault>/.thought-keeper/reader/seen.md`), not per client. Legacy source keys in an old record are ignored and dropped on the next write |
-| `POST` | `/api/v1/reader/active` | The Ask list became active. `200 {since, seen_at, first?}` — `since` is the baseline the list marks from (absent on the first acknowledgment, when nothing is unseen), `seen_at` is the watermark after the call. It acknowledges the answer batch, moving the instant to the newest stored creation, and publishes one `reader` event with `{seen_at, first?}`. The watermark only moves forward, and only when there is something later than it. Opening Start settles nothing. No gate: it is app state, not a pipeline write. The repair guard still refuses it while the index is rebuilt |
 | `GET` | `/api/v1/pipeline` | Global step status: documents or clusters, queued counts, `jobs`, the index rebuild (`repair`) while one runs, and `model_window: {closed, opens_at}` while a derivation window is closed (the work waits, nothing is broken; capture, the cluster step and Ask are not held) |
 | `POST` | `/api/v1/cluster` | Queue the cluster step by hand (waits for the gate) |
 | `POST` | `/api/v1/reconcile` | Run the consistency job by hand |
@@ -77,9 +75,9 @@ the stable `WikiHash`); topics by name.** Long operations return a run id.
 | `POST` | `/api/v1/vocabulary/retopic` | Re-derive the topics of the claims the shelf could not take, from the claims' own text, resolving every answer onto the shelf. Queue: the names outside the shelf that no pass has answered for yet, most used first, asked in batches of 100 with four questions in flight; a name is recorded in `Relabelled` once its claims have been attempted, so a fine name that is the subject itself is a remainder, not a queue. Progress is measured in CLAIMS (`off_shelf` / `retopic_claims`), not names. Bounded per pass (`vocabulary.retopic.budget`); it runs by itself. `202 {run_id}` |
 | `POST` | `/api/v1/vocabulary/rebranch` | Alias of `retopic` (legacy name) |
 | `GET` | `/api/v1/search` | Lexical search: `q, layer=atoms\|sources, limit` (claims use FTS5; sources match the list's title/URL/tag fields) |
-| `GET` | `/api/v1/asks` | Saved Ask conversations. Each row carries `question`, optional `title` derived from the answer once, and may carry `automation: {slug, name, from, to}` (a scheduled answer's provenance, with the rule's current name) |
-| `GET` | `/api/v1/asks/unseen?since=<RFC3339>` | The answer batch created after `since`: `{count, asks, oldest_at}`. `count` is the whole batch, `asks` the newest page with titles where present, `oldest_at` the oldest creation. A missing or unparsable `since` is `400 invalid_body` |
-| `GET` | `/api/v1/asks/{id}` | One saved question and answer, with its optional `title` and the same `automation` block |
+| `GET` | `/api/v1/asks` | Saved Ask conversations. Each row carries `question`, `unread` (true until that answer's detail is opened), optional `title` derived from the answer once, and may carry `automation: {slug, name, from, to}` (a scheduled answer's provenance, with the rule's current name) |
+| `GET` | `/api/v1/asks/{id}` | One saved question and answer, with `unread`, its optional `title` and the same `automation` block. Read-only: opening the detail sends the separate mark-read call below |
+| `POST` | `/api/v1/asks/{id}/read` | The reader opened this answer: clear its `unread` flag in the ask record without moving `updated` and answer the current Ask. Idempotent; a deleted Ask is never recreated and answers `404`. Publishes one `ask` event `{id, unread: false}` only when a flag was actually removed. Exempt from the coarse publish net |
 | `POST` | `/api/v1/asks/{id}/title` | Derive and store the missing title of an older answer from the stored answer (the question is context only). Idempotent: an existing title is returned unchanged, a deleted Ask is never recreated, and a failed model call returns the Ask with the question as fallback. Answers the current Ask |
 | `DELETE` | `/api/v1/asks/{id}` | Move a saved Ask to `.trash/asks/` |
 | `GET` | `/api/v1/automations` | The reader's standing questions, each with `next_run_at` and its run block (`last_due_at`, `last_run_at`, `last_run_id`, `last_status`, `last_error`, `last_ok_at`, `running`) |
@@ -143,22 +141,19 @@ is read by id.
 One SSE stream (`GET /api/v1/events`) pushes events by type:
 
 `run` · `source` · `wiki` · `clusters` · `findings` · `urls` · `pipeline` · `progress` · `log` ·
-`vocabulary` · `interests` · `automation` · `command` · `reader`
+`vocabulary` · `interests` · `automation` · `command` · `ask`
 
 `interests` is a state event: a rule was saved or deleted, or a match queued a source. The rule list
 and its open counts are re-read; the queue rows are source rows and ride the `source` scope.
 
-`reader` is a state event: `{seen_at, first?}` when another client opened the Ask list and moved
-the answer watermark; a client
-applies the instant only forward, and only to that batch, so a late frame can never re-open what was
-already seen. It is what removes the unseen marks from every other client — including the recent-ask
-rows on Start, because they read the same instant.
+`ask` is a state event: `{id, unread: false}` when an answer was marked read. Every open window
+clears that row's dot in place, in the Ask list and in Start's recent-ask rows.
 
 `automation` is a state event: `{slug}` when a rule was saved or deleted, or one of its runs started
 or ended. The rule list is re-read and the asks follow through their own revision.
 
-State events coalesce per type and are never dropped; `progress` coalesces per source, `reader`
-coalesces as the single answer batch; `log` is a bounded live tail. The PWA patches only the containers each event names. See `pwa.md`.
+State events coalesce per type and are never dropped; `progress` coalesces per source and `ask` per
+answer id; `log` is a bounded live tail. The PWA patches only the containers each event names. See `pwa.md`.
 
 `command` is the one event that carries an ACTION rather than a container name:
 `{status:"running", text}` when a command starts, `{status:"done", id, url, lens, total, text}`

@@ -40,7 +40,7 @@ greppable, worth versioning and backing up. The app never treats a directory as 
 ├── interests/                  # the reader's standing rules: <slug>.md (records)
 ├── automations/                # the reader's standing questions: <slug>.md (records)
 ├── asks/                       # saved Ask conversations: <run-id>.md
-├── .thought-keeper/            # app state, hidden: favicons/ (derived), reader/seen.md (a record)
+├── .thought-keeper/            # app state, hidden: favicons/ (derived)
 ├── .trash/                     # deletions (trash, not delete)
 └── (.git/ if you version the vault — the app keeps .gitignore current)
 ```
@@ -83,9 +83,7 @@ file — to fall back. It is a **record**: version it with the vault.
    elsewhere — except for the *records*, where the file is deliberately the authority.
 
 The **one sidecar exception** is the favicon store (`.thought-keeper/favicons/`): two sources of one
-host share an icon, so it belongs to no single source. The Ask seen watermark
-(`.thought-keeper/reader/seen.md`) is not a sidecar either: it belongs to the whole vault and is
-described in §11.
+host share an icon, so it belongs to no single source.
 
 The rendering is named after the step that writes it, and that name is doing real work:
 `<hash>.capture.md` can never be mistaken for an object, while a plain `<hash>.md` could be — a
@@ -106,7 +104,7 @@ What stays in the history is the object, the wiki pages, the atoms, the vocabula
 own config — the knowledge. `.meta` and `.log` are records but are excluded anyway: they change on every run and are
 rebuilt from the vault. `.changes.md` is excluded for the same reason: the snapshot itself is
 committed, so its own git diff is the canonical record, and a committed copy would churn on every
-change. The reader's seen watermark is app state and is excluded too. `vault.git.enabled` and
+change. `vault.git.enabled` and
 `commit_on_write` are **not implemented**; the app never runs git.
 
 ## 3. Per-source log
@@ -572,6 +570,7 @@ automation:
   slug: morning-digest
   from: 2026-10-21T09:00:00Z
   to: 2026-10-22T09:00:00Z
+unread: true
 created: 2026-10-22T09:00:00Z
 updated: 2026-10-22T09:00:00Z
 ---
@@ -587,6 +586,7 @@ Caching is safe only when the key covers every input.
 | `tags` | agent | automatic labels derived from the cited topics/sources |
 | `source` | service | the hash of the ONE source the question was scoped to; omitted for a vault-wide answer |
 | `automation` | service | the provenance of a SCHEDULED answer: the rule's `slug` and the absolute `from`/`to` window the run covered. The rule's name is resolved at read time and never stored, so a rename shows the current name and a deleted rule falls back to the slug |
+| `unread` | service | `true` on a finished answer the reader has not opened yet; omitted once the detail is opened and on older records, which therefore count as read. Clearing it preserves `updated` |
 | `created` / `updated` | service | server clock |
 
 - **The answer body is ordinary Markdown.** The model's `[[claim:…]]` / `[[source:…]]` form is
@@ -597,6 +597,10 @@ Caching is safe only when the key covers every input.
   query succeeds, or once when an older untitled answer is opened. Its rewrite preserves `updated`;
   a failed title call leaves the answer usable and the UI shows the question until a later open
   retries. A deleted record is never recreated by a late title write.
+- **Unread is metadata on the answer, cleared only by opening it.** A successful query writes
+  `unread: true`. `POST /api/v1/asks/{id}/read` removes the key without moving `updated` and without
+  recreating a deleted Ask; an answer already without the key changes nothing. Opening the Ask list
+  or Start does not touch it.
 
 ## 10. Command records
 
@@ -692,10 +696,10 @@ items:
 - **No index table.** Like `asks/`, the directory is read directly: the history is small by design.
   `reindex` does not touch it.
 
-## 11. Reader marks, interests, automations and the Ask seen watermark
+## 11. Reader marks, interests and automations
 
-The reader's own state is deliberately small: two marks on a source, one mark on a page, one file
-per standing rule and one instant per seen batch. None of it is a tag, a topic or a claim.
+The reader's own state is deliberately small: two marks on a source, one mark on a page, one unread
+flag per answer, one file per standing rule. None of it is a tag, a topic or a claim.
 
 ### The marks
 
@@ -712,38 +716,6 @@ the windowed list):
 
 A wiki page's star is the `favorite_at` key in its frontmatter. Reindex reads both back; nothing
 about the marks is derived.
-
-### `.thought-keeper/reader/seen.md`
-
-One file per vault holds the **Ask seen watermark**: `asks_seen_at` is the answer batch (the
-finished answers the Ask list has not been opened on yet). An answer is **unseen** when its stored
-creation is later than `asks_seen_at`, whether a person or an automation asked it. The recent-ask
-rows on Start read the same instant. Sources have no unseen batch.
-
-```markdown
----
-asks_seen_at: 2026-11-07T09:30:00Z
----
-```
-
-- **The list settles, the front door summarizes.** Only an **Ask** visit writes `asks_seen_at`. The
-  instant lands on the newest STORED CREATION (RFC3339 seconds). Opening **Start** writes nothing. A
-  vault's first acknowledgment initializes the instant to "now" (a fresh vault marks nothing, it
-  does not flag the whole archive).
-- **One record, not one per client.** Whichever client opens Ask acknowledges the batch for every
-  client; no client id, token or per-device file exists.
-- **The watermark only moves forward**, and only when a newer answer exists. An acknowledgment with
-  nothing later writes nothing and announces nothing.
-- **Older records are read, not kept.** A record with legacy `sources_seen_at`, `seen_at` or
-  `start_seen_at` keys still loads its `asks_seen_at`; the retired keys are ignored and dropped on
-  the next write. A source-only record has no Ask baseline and reads as zero until its first Ask
-  acknowledgment.
-- **It is app state, not knowledge.** The file is hidden with `.thought-keeper/` and git-ignored
-  (it changes only when a visit moves the batch); `reindex`, `rebuild-trees`, `reconcile` and
-  `cleanup` leave it alone. Losing it is harmless: the next first acknowledgment starts a clean
-  baseline, and only the statistic and the marks are gone.
-- **No index table.** The reader endpoints read the file directly; the answer comparison reads the
-  newest stored creation from `asks/`.
 
 ### `interests/<slug>.md`
 

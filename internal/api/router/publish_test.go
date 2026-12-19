@@ -43,7 +43,7 @@ func TestPublishWritesAnnouncesSuccessfulWrites(t *testing.T) {
 	})
 	r.Get("/api/v1/notes", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	r.Post("/api/v1/window/close", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
-	r.Post("/api/v1/reader/active", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	r.Post("/api/v1/asks/{id}/read", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 
 	post := func(path string) {
 		rec := httptest.NewRecorder()
@@ -84,10 +84,10 @@ func TestPublishWritesAnnouncesSuccessfulWrites(t *testing.T) {
 		t.Errorf("a window action announced itself (%d events)", n)
 	}
 
-	// The reader's watermark announces itself with one `reader` frame, never the source containers:
-	// an activation on the phone must not reload the desktop's lists.
-	post("/api/v1/reader/active")
+	// Marking an answer read announces itself with one targeted `ask` frame, never the source
+	// containers: opening an answer on the phone must not reload the desktop's lists.
+	post("/api/v1/asks/01J8ZC5V9P0R7T2QK4W6Y8B3ND/read")
 	if n := sub.Pending(); n != 0 {
-		t.Errorf("a reader activation announced the whole vault (%d events)", n)
+		t.Errorf("marking an ask read announced the whole vault (%d events)", n)
 	}
 }

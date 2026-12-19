@@ -46,10 +46,6 @@ type Deps struct {
 	// Automations is the reader's standing-question manager. Its writes publish their own frame, so
 	// the route is exempt from the coarse publish net.
 	Automations handlers.AutomationHandler
-	// Reader is the shared reader state: one seen instant per batch. Opening the Sources list settles
-	// the source batch, opening the Ask list the answer batch, and both for every client. It
-	// publishes its own SSE frame, so the other windows clear their marks at once.
-	Reader handlers.ReaderHandler
 	// Commands is the assistant: one utterance in, one address out. It publishes its own SSE frame,
 	// so a client that did not send the request still follows it.
 	Commands handlers.CommandHandler
@@ -244,9 +240,10 @@ func New(deps Deps, web http.Handler) http.Handler {
 		r.Get("/runs/{id}", deps.Atoms.GetRun)
 
 		r.Get("/asks", deps.Asks.List)
-		// The unseen answer batch: static, so it is registered before the {id} route.
-		r.Get("/asks/unseen", deps.Asks.Unseen)
 		r.Get("/asks/{id}", deps.Asks.GetOne)
+		// The reader opened this answer: clear its unread flag. Idempotent; publishes its own `ask`
+		// frame, so the route is exempt from the coarse publish net.
+		r.Post("/asks/{id}/read", deps.Asks.MarkRead)
 		// Derive and store the title of an older answer that has none; idempotent.
 		r.Post("/asks/{id}/title", deps.Asks.EnsureTitle)
 		r.Delete("/asks/{id}", deps.Asks.DeleteOne)
@@ -265,12 +262,6 @@ func New(deps Deps, web http.Handler) http.Handler {
 		r.Get("/commands", deps.Commands.List)
 		r.Get("/commands/{id}", deps.Commands.GetOne)
 		r.Delete("/commands/{id}", deps.Commands.DeleteOne)
-
-		// The reader's shared Ask seen instant. Opening the Ask list settles `asks_seen_at`; the
-		// record is app state, not a pipeline write, so it takes no gate. The repair guard still
-		// applies: the instant moves to the newest stored answer.
-		r.Get("/reader", deps.Reader.Get)
-		r.Post("/reader/active", deps.Reader.Activate)
 
 		r.Get("/search", deps.Search.Get)
 		r.Post("/query", deps.Query.Post)

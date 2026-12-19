@@ -711,7 +711,7 @@ func (uc Query) ask(ctx context.Context, runID ulid.ULID, question, sourceHash s
 		ask := entities.Ask{
 			ID: runID, Title: titleUsage.Title, Question: question, Answer: answer,
 			Tags:   AskTags(ctx, question, answer, uc.Atoms, uc.Index),
-			Source: scope, CreatedAt: now, UpdatedAt: now,
+			Source: scope, Unread: true, CreatedAt: now, UpdatedAt: now,
 		}
 		if automation != nil {
 			ask.Automation = &entities.AskAutomation{

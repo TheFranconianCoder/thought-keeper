@@ -28,8 +28,11 @@ type Ask struct {
 	// rule's NAME is resolved at read time and never stored: a renamed rule is named by its current
 	// name, and a deleted rule falls back to the slug.
 	Automation *AskAutomation
-	CreatedAt  time.Time
-	UpdatedAt  time.Time
+	// Unread marks a finished answer the reader has not opened yet. It is metadata: opening the
+	// answer clears it without moving UpdatedAt.
+	Unread    bool
+	CreatedAt time.Time
+	UpdatedAt time.Time
 }
 
 // AskAutomation names the rule that produced a scheduled answer and the absolute window it covered.

@@ -3,7 +3,6 @@ package payloads
 import (
 	"time"
 
-	"github.com/TheFranconianCoder/thought-keeper/internal/core/usecases"
 	"github.com/TheFranconianCoder/thought-keeper/internal/core/usecases/partialentities"
 )
 
@@ -24,6 +23,7 @@ type AskSummary struct {
 	Tags       []string       `json:"tags,omitempty"`
 	Source     string         `json:"source,omitempty"`
 	Automation *AskAutomation `json:"automation,omitempty"`
+	Unread     bool           `json:"unread"`
 	CreatedAt  string         `json:"created_at"`
 	UpdatedAt  string         `json:"updated_at"`
 }
@@ -37,6 +37,7 @@ type Ask struct {
 	Tags       []string       `json:"tags,omitempty"`
 	Source     string         `json:"source,omitempty"`
 	Automation *AskAutomation `json:"automation,omitempty"`
+	Unread     bool           `json:"unread"`
 	CreatedAt  string         `json:"created_at"`
 	UpdatedAt  string         `json:"updated_at"`
 }
@@ -45,15 +46,6 @@ type Ask struct {
 type AskList struct {
 	Asks  []AskSummary `json:"asks"`
 	Count int          `json:"count"`
-}
-
-// AskUnseen is the response of GET /api/v1/asks/unseen: the batch the Ask list has not been opened
-// on. `count` is the whole batch; `asks` is the newest page of it; `oldest_at` is the oldest
-// creation that makes the count concrete.
-type AskUnseen struct {
-	Count    int          `json:"count"`
-	Asks     []AskSummary `json:"asks"`
-	OldestAt string       `json:"oldest_at,omitempty"`
 }
 
 // AskAutomationFrom maps the provenance. A nil stays nil: a person-asked answer carries none.
@@ -71,8 +63,8 @@ func AskAutomationFrom(in *partialentities.PartialAskAutomation) *AskAutomation 
 func AskSummaryFromUseCase(a partialentities.PartialAsk) AskSummary {
 	return AskSummary{
 		ID: a.ID.String(), Title: a.Title, Question: a.Question, Tags: a.Tags, Source: a.Source,
-		Automation: AskAutomationFrom(a.Automation),
-		CreatedAt:  askInstant(a.CreatedAt), UpdatedAt: askInstant(a.UpdatedAt),
+		Automation: AskAutomationFrom(a.Automation), Unread: a.Unread,
+		CreatedAt: askInstant(a.CreatedAt), UpdatedAt: askInstant(a.UpdatedAt),
 	}
 }
 
@@ -80,29 +72,9 @@ func AskSummaryFromUseCase(a partialentities.PartialAsk) AskSummary {
 func AskFromUseCase(a partialentities.PartialAsk) Ask {
 	return Ask{
 		ID: a.ID.String(), Title: a.Title, Question: a.Question, Answer: a.Answer, Tags: a.Tags,
-		Source: a.Source, Automation: AskAutomationFrom(a.Automation),
+		Source: a.Source, Automation: AskAutomationFrom(a.Automation), Unread: a.Unread,
 		CreatedAt: askInstant(a.CreatedAt), UpdatedAt: askInstant(a.UpdatedAt),
 	}
-}
-
-// AskUnseenFromUseCase maps the unseen batch.
-func AskUnseenFromUseCase(in usecases.AskUnseen) AskUnseen {
-	out := AskUnseen{
-		Count:    in.Count,
-		Asks:     make([]AskSummary, 0, len(in.Asks)),
-		OldestAt: askInstant(in.OldestAt),
-	}
-	for _, a := range in.Asks {
-		out.Asks = append(out.Asks, AskSummary{
-			ID: a.ID.String(), Title: a.Title, Question: a.Question,
-			Automation: AskAutomationFrom(a.Automation),
-			// The unseen row carries no edit instant; its creation is its last write, so the wire
-			// contract's required updated_at is never empty.
-			CreatedAt: askInstant(a.CreatedAt),
-			UpdatedAt: askInstant(a.CreatedAt),
-		})
-	}
-	return out
 }
 
 // askInstant formats an instant as the asks' RFC3339 seconds, or empty for the zero time.

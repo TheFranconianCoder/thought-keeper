@@ -2,7 +2,7 @@
 export const automationsDe: Record<string, string> = {
   'automations.title': 'Geplante Fragen',
   'automations.description':
-    'Eine Regel stellt ihre Frage zu einer gewählten Uhrzeit und behält die Antwort als gespeicherte Abfrage. Eine Antwort bleibt ungelesen, bis du Ask öffnest.',
+    'Eine Regel stellt ihre Frage zu einer gewählten Uhrzeit und behält die Antwort als gespeicherte Abfrage. Eine Antwort bleibt ungelesen, bis du sie öffnest.',
   'automations.new': 'Neue geplante Frage',
   'automations.newTitle': 'Neue geplante Frage',
   'automations.editTitle': 'Geplante Frage bearbeiten',

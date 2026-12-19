@@ -37,7 +37,6 @@
   import { wiki } from './lib/stores/wiki.svelte';
   import { asks, askDisplayTitle } from './lib/stores/asks.svelte';
   import { initTheme } from './lib/theme.svelte';
-  import { askSeen } from './lib/ask-seen.svelte';
   import { startUpdateWatch } from './lib/update.svelte';
   import { ui } from './lib/ui.svelte';
 
@@ -105,17 +104,10 @@
     };
     window.addEventListener('keydown', onKey);
 
-    claimWindow(
-      () => {
-        ui.duplicateWindow = true;
-        window.close();
-      },
-      () => {
-        // Only the window that won the election may acknowledge the answer batch; a duplicate that
-        // is about to close must not consume the reader's unseen answers.
-        askSeen.primary = true;
-      },
-    );
+    claimWindow(() => {
+      ui.duplicateWindow = true;
+      window.close();
+    });
 
     return () => {
       window.removeEventListener('keydown', onKey);

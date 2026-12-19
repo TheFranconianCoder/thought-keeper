@@ -54,6 +54,7 @@ class AsksStore {
   private localSeq = 0;
   private finishing = new Set<string>();
   private titleEnsuring = new Set<string>();
+  private reading = new Set<string>();
 
   /** busy is true while at least one question is being answered. */
   get busy(): boolean {
@@ -101,6 +102,9 @@ class AsksStore {
       if (seq !== this.detailSeq || this.selectedId !== id) return;
       this.selected = ask;
       this.detailError = '';
+      // Opening an unread answer marks it read. The detail GET is the authority on whether the
+      // flag is still there, so an older list row cannot send a needless POST.
+      if (ask.unread) void this.markRead(id);
       // An older answer without a stored title keeps the question visible while the title is
       // derived once in the background.
       if (!ask.title?.trim()) void this.ensureTitle(id);
@@ -110,6 +114,36 @@ class AsksStore {
       this.detailError = firstLine(humanError(error));
     } finally {
       if (seq === this.detailSeq) this.detailLoading = false;
+    }
+  }
+
+  /** applyRead clears an answer's unread mark everywhere it is shown: after this window's own
+   *  mark-read call or an `ask` frame from another window. */
+  applyRead(id: string): void {
+    if (!id) return;
+    this.setUnread(id, false);
+  }
+
+  private setUnread(id: string, unread: boolean): void {
+    this.items = this.items.map((ask) => (ask.id === id ? { ...ask, unread } : ask));
+    this.recent = this.recent.map((ask) => (ask.id === id ? { ...ask, unread } : ask));
+    if (this.selected?.id === id) this.selected = { ...this.selected, unread };
+  }
+
+  /** markRead sends one POST for an answer the detail GET reported unread. Repeated opens while
+   *  the request is in flight, or after the answer is read, send nothing. */
+  async markRead(id: string): Promise<void> {
+    if (!id || this.reading.has(id)) return;
+    this.reading.add(id);
+    this.applyRead(id);
+    try {
+      await api.markAskRead(id);
+      // A detail reload that raced the request may have written the old flag back into memory.
+      this.applyRead(id);
+    } catch {
+      this.setUnread(id, true);
+    } finally {
+      this.reading.delete(id);
     }
   }
 

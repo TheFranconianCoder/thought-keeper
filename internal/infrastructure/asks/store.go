@@ -23,7 +23,6 @@ import (
 
 	"github.com/TheFranconianCoder/thought-keeper/internal/core/entities"
 	coremarkdown "github.com/TheFranconianCoder/thought-keeper/internal/core/markdown"
-	"github.com/TheFranconianCoder/thought-keeper/internal/core/usecases/interfaces"
 	"github.com/TheFranconianCoder/thought-keeper/internal/types"
 )
 
@@ -39,6 +38,7 @@ type askFrontmatter struct {
 	// Automation is the provenance of a scheduled answer: the rule's slug and the absolute window
 	// the run covered. The rule's name is resolved at read time and never stored.
 	Automation *askAutomationFM `yaml:"automation,omitempty"`
+	Unread     bool             `yaml:"unread,omitempty"`
 	Created    string           `yaml:"created"`
 	Updated    string           `yaml:"updated"`
 }
@@ -140,6 +140,26 @@ func (s *Store) SetTitle(_ context.Context, id ulid.ULID, title string) (entitie
 	return a, nil
 }
 
+// MarkRead clears the unread flag of an ask that the reader opened. It reports whether the
+// record changed; UpdatedAt is preserved because read state is metadata, not an edit to the
+// answer, and a deleted ask is never recreated.
+func (s *Store) MarkRead(_ context.Context, id ulid.ULID) (entities.Ask, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	a, err := s.get(id)
+	if err != nil {
+		return entities.Ask{}, false, err
+	}
+	if !a.Unread {
+		return a, false, nil
+	}
+	a.Unread = false
+	if err := s.write(a); err != nil {
+		return entities.Ask{}, false, err
+	}
+	return a, true, nil
+}
+
 // List returns asks newest first. A malformed file is skipped: one bad record must not hide the
 // rest of the saved searches.
 func (s *Store) List(_ context.Context, limit, offset int) ([]entities.Ask, error) {
@@ -180,81 +200,6 @@ func (s *Store) List(_ context.Context, limit, offset int) ([]entities.Ask, erro
 		out = out[:limit]
 	}
 	return out, nil
-}
-
-// CreatedSince returns the asks whose stored creation is strictly later than since. One malformed
-// file is skipped, and the whole history is never loaded into the caller.
-func (s *Store) CreatedSince(_ context.Context, since time.Time, limit int) (interfaces.AskBatch, error) {
-	if limit <= 0 || limit > 200 {
-		limit = 10
-	}
-	entries, err := os.ReadDir(s.root)
-	if errors.Is(err, fs.ErrNotExist) {
-		return interfaces.AskBatch{}, nil
-	}
-	if err != nil {
-		return interfaces.AskBatch{}, fmt.Errorf("asks: created since: %w", err)
-	}
-	matches := make([]entities.Ask, 0, limit)
-	var oldest time.Time
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), Ext) || strings.HasPrefix(e.Name(), ".") {
-			continue
-		}
-		b, rErr := os.ReadFile(filepath.Join(s.root, e.Name()))
-		if rErr != nil {
-			continue
-		}
-		a, dErr := decode(b)
-		if dErr != nil || a.CreatedAt.IsZero() || !a.CreatedAt.After(since) {
-			continue
-		}
-		matches = append(matches, a)
-		if oldest.IsZero() || a.CreatedAt.Before(oldest) {
-			oldest = a.CreatedAt
-		}
-	}
-	sort.SliceStable(matches, func(i, j int) bool {
-		if !matches[i].CreatedAt.Equal(matches[j].CreatedAt) {
-			return matches[i].CreatedAt.After(matches[j].CreatedAt)
-		}
-		return matches[i].ID.String() > matches[j].ID.String()
-	})
-	count := len(matches)
-	if len(matches) > limit {
-		matches = matches[:limit]
-	}
-	return interfaces.AskBatch{Count: count, Asks: matches, Oldest: oldest}, nil
-}
-
-// NewestCreated returns the latest stored creation, or the zero time for an empty area. A malformed
-// file is skipped: one damaged record must not move the batch's baseline.
-func (s *Store) NewestCreated(_ context.Context) (time.Time, error) {
-	entries, err := os.ReadDir(s.root)
-	if errors.Is(err, fs.ErrNotExist) {
-		return time.Time{}, nil
-	}
-	if err != nil {
-		return time.Time{}, fmt.Errorf("asks: newest: %w", err)
-	}
-	var newest time.Time
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), Ext) || strings.HasPrefix(e.Name(), ".") {
-			continue
-		}
-		b, rErr := os.ReadFile(filepath.Join(s.root, e.Name()))
-		if rErr != nil {
-			continue
-		}
-		a, dErr := decode(b)
-		if dErr != nil || a.CreatedAt.IsZero() {
-			continue
-		}
-		if a.CreatedAt.After(newest) {
-			newest = a.CreatedAt
-		}
-	}
-	return newest, nil
 }
 
 // Delete moves an ask to .trash/asks/; a record is recoverable, like every deleted file in the vault.
@@ -317,6 +262,7 @@ func (s *Store) Normalize(_ context.Context) (int, error) {
 func encode(a entities.Ask) ([]byte, error) {
 	fm := askFrontmatter{
 		ID: a.ID.String(), Title: a.Title, Question: a.Question, Tags: a.Tags, Source: a.Source,
+		Unread:  a.Unread,
 		Created: a.CreatedAt.UTC().Format(time.RFC3339), Updated: a.UpdatedAt.UTC().Format(time.RFC3339),
 	}
 	if a.Automation != nil {
@@ -366,7 +312,7 @@ func decode(b []byte) (entities.Ask, error) {
 	created := parseOptionalTime(fm.Created)
 	updated := parseOptionalTime(fm.Updated)
 	body := strings.TrimSpace(after)
-	ask := entities.Ask{ID: id, Title: fm.Title, Question: fm.Question, Answer: body, Tags: fm.Tags, Source: fm.Source, CreatedAt: created, UpdatedAt: updated}
+	ask := entities.Ask{ID: id, Title: fm.Title, Question: fm.Question, Answer: body, Tags: fm.Tags, Source: fm.Source, Unread: fm.Unread, CreatedAt: created, UpdatedAt: updated}
 	if fm.Automation != nil && strings.TrimSpace(fm.Automation.Slug) != "" {
 		ask.Automation = &entities.AskAutomation{
 			Slug: strings.TrimSpace(fm.Automation.Slug),

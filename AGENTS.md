@@ -63,10 +63,10 @@ the materiality threshold: that snapshot is kept.
 **Start** is the front door: a vault-pulse line, an Ask box, three thin signals for what runs,
 what needs you and what waits in the read-later queue (open entries, the interests that queued them
 by name, the age of the oldest), all absent when quiet, and a **Recently asked** block at the bottom
-with the **eight latest asks**. A recent-ask row carries the same unread dot as the Ask list, and a
-scheduled row shows its local creation date and time before the title. The front door **summarizes**
-the batch and settles nothing: only opening the Ask list acknowledges it, so its marks and the
-list's marks can never disagree. Never a session-restore card and
+with the **eight latest asks**. A recent-ask row carries the same unread dot as the Ask list, read
+from the answer's own unread flag, and a scheduled row shows its local creation date and time before
+the title. A Start visit settles nothing, and opening the Ask list settles nothing either: a
+finished answer stays unread until that answer's detail is opened. Never a session-restore card and
 never the newest-claims wall. A **wiki
 page** is user-authored Markdown with tags; saving it writes a source representation and runs the
 document pipeline from capture. The app also tags a page and a source
@@ -84,8 +84,8 @@ row carries the same actions as a source row (open, ask again, delete) over the 
 the row reaches the right edge. A finished answer gets a **title derived from the answer** and
 stored in the record, not the raw question; the question is the fallback while no title exists and
 sits below the title as a quiet subtitle in the detail. An older answer without a title receives
-one when it is first opened. A finished answer is **unseen** until the Ask list is opened, and a
-**scheduled question** — an automation in `automations/` — produces an ordinary saved Ask whose
+one when it is first opened. A finished answer is **unread** until that answer's detail is opened;
+a **scheduled question** — an automation in `automations/` — produces an ordinary saved Ask whose
 head names the rule and the absolute window it covered; a scheduled row shows its local creation
 date and time before the title and puts its rule name first in the second line. The composer offers
 **Schedule this question**, and the manager is an
@@ -124,16 +124,13 @@ and a filter in that lens; the **read-later queue** is a filter of the Sources l
 oldest entry first), a list on Start and a banner on the list. **Interests** are standing rules in
 `interests/`: a strong lexical match puts a NEW source into the queue, a weak one stays a suggestion
 in the source's rail. They are managed in an overlay, and their matches are computed on demand — no
-index table, no model, no second grouping. The **seen watermark** is the shared reader state: one
-record per vault, holding **one instant for the answer batch** (`asks_seen_at`), the finished
-answers the Ask list has not been opened on yet. Because the instant is shared, an answer read on
-one client is not unseen on another — no client id, no per-device file. Only opening the Ask list
-advances it, and a Start visit acknowledges nothing, which is why the front door's recent-ask rows
-mark exactly the answers the list still marks. A finished answer whose creation is newer than
-`asks_seen_at` is **unseen**. The watermark settles forward only. Opening one item drops that row's
-mark in that window, in memory: the reader answered for one row, and the watermark, the batch and
-every other client stay as they were. Sources have no unseen batch and no **new** or **updated**
-row mark; content changes remain recorded and visible through the change record.
+index table, no model, no second grouping. The **unread flag** is the shared reader state: one
+per-answer field on Ask records (`unread: true`): a new answer starts unread and
+only opening that answer's detail clears it. Because the flag is stored in the vault, an answer
+opened on one client is read on every client; a targeted `ask` event clears the row in other open
+windows. Opening the Ask list or visiting Start changes nothing. Sources have no unseen batch and
+no **new** or **updated** row mark; content changes remain recorded and visible through the change
+record.
 
 The app's own configuration is readable in the **Config overlay** (`?config=1`, the gear in the top
 bar): every knob with its origin (the machine's file, the vault's file, the environment or a
@@ -224,7 +221,7 @@ paths stay read-only.
 | **favorite** | The reader's star on a source or a wiki page: "this belongs to me". No lifecycle, no label, never a ranking signal. | the source record / the page frontmatter |
 | **read later** | The reader's queue of sources. Open until marked done; otherwise a filter of the Sources list, ordered oldest entry first. | the source record + `?readlater=1` |
 | **interest** | A standing rule the reader writes: terms that make a NEW source join the read-later queue. A strong match queues; a weak one is only a suggestion. | `interests/<slug>.md` |
-| **seen watermark** | The instant up to which the reader has opened the **answer batch**: `asks_seen_at` bounds finished answers. Settled by opening the Ask list; the Start statistic summarizes the batch and settles nothing. Shared by every client. A record, not a cache. | `.thought-keeper/reader/seen.md` |
+| **unread** | A finished answer the reader has not opened yet. New answers carry `unread: true`; opening that answer's detail clears it and announces one `ask` event. Shared by every client. | the ask record's `unread` key |
 | **automation** | A standing question: a vault record that starts an ordinary Ask at a wall-clock time (daily, weekly or monthly) in a stored IANA zone, keeps the answer as a saved Ask with its absolute window, and records its run state. It is not a pipeline step and not a lens; the manager is an overlay of Ask. | `automations/<slug>.md` |
 | **updated** | A source whose stored page content was **replaced**. An event is the **body** moving: at least `max(capture.change_min_words, ⌈stored words × capture.change_min_percent / 100⌉)` word positions differing (a replaced word counts once) with an average length above `capture.change_min_word_length` (defaults 40 / 1 / 5), or the human refreshing that one source — never a **provisional** feed copy replaced by its page on the source's first fetch (ADR 0008), and never a **title** (a correction: the record and the snapshot's frontmatter are retitled and every outline reference shifts with the delta — no change record). Below the threshold the snapshot is KEPT, so the drift accumulates and a check that only saw a ticked counter, a typo or a reflow leaves no change at all. The change time is a RECORD and orders the Sources list; there is no row mark. | the source's `<hash>.meta` |
 | **change record** | What the last EVENT of a URL page did: the time, the title before and after, the word measurement, and a unified diff of the readable body. The reader's view is the **Changes** tab. | `sources/<ab>/<cd>/<hash>.changes.md` |
@@ -403,7 +400,7 @@ instance, not clients of a server you operate.
 ├── automations/      # the reader's standing questions (<slug>.md, records)
 ├── asks/             # saved Ask conversations (<run-id>.md)
 ├── commands/         # the assistant's requests (pruned after a week; git-ignored)
-├── .thought-keeper/  # app state, hidden: favicons/ (derived), reader/seen.md (ask seen watermark)
+├── .thought-keeper/  # app state, hidden: favicons/ (derived)
 ├── .trash/           # deletions (trash, not delete)
 └── (.git/ if you version the vault — the app keeps .gitignore current)
 ```

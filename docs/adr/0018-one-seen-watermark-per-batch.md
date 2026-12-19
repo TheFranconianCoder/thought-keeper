@@ -4,6 +4,7 @@
 
 Accepted (2026-12-11). Superseded in part by
 [0019](0019-only-ask-keeps-an-unseen-batch.md): only the Ask batch keeps an unseen watermark.
+Superseded by [0021](0021-unread-is-a-flag-on-the-answer.md): unread is a flag on the answer.
 
 ## Context
 

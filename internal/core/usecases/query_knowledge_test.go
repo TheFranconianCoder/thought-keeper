@@ -57,32 +57,16 @@ func (f *fakeAskStore) List(context.Context, int, int) ([]entities.Ask, error) {
 func (f *fakeAskStore) Delete(context.Context, ulid.ULID) error                { return nil }
 func (f *fakeAskStore) Normalize(context.Context) (int, error)                 { return 0, nil }
 
-func (f *fakeAskStore) CreatedSince(_ context.Context, since time.Time, limit int) (interfaces.AskBatch, error) {
-	out := make([]entities.Ask, 0, len(f.saved))
-	var oldest time.Time
-	for _, a := range f.saved {
-		if !a.CreatedAt.After(since) {
+func (f *fakeAskStore) MarkRead(_ context.Context, id ulid.ULID) (entities.Ask, bool, error) {
+	for i := range f.saved {
+		if f.saved[i].ID != id {
 			continue
 		}
-		out = append(out, a)
-		if oldest.IsZero() || a.CreatedAt.Before(oldest) {
-			oldest = a.CreatedAt
-		}
+		changed := f.saved[i].Unread
+		f.saved[i].Unread = false
+		return f.saved[i], changed, nil
 	}
-	if limit > 0 && len(out) > limit {
-		return interfaces.AskBatch{Count: len(out), Asks: out[:limit], Oldest: oldest}, nil
-	}
-	return interfaces.AskBatch{Count: len(out), Asks: out, Oldest: oldest}, nil
-}
-
-func (f *fakeAskStore) NewestCreated(context.Context) (time.Time, error) {
-	var newest time.Time
-	for _, a := range f.saved {
-		if a.CreatedAt.After(newest) {
-			newest = a.CreatedAt
-		}
-	}
-	return newest, nil
+	return entities.Ask{}, false, nil
 }
 
 func TestQueryAnswersWithCitations(t *testing.T) {
@@ -127,6 +111,9 @@ func TestQueryAnswersWithCitations(t *testing.T) {
 	}
 	if len(asks.saved) != 1 || asks.saved[0].Question != "What about caching?" {
 		t.Errorf("saved asks = %+v, want the asked question", asks.saved)
+	}
+	if len(asks.saved) == 1 && !asks.saved[0].Unread {
+		t.Errorf("saved ask = %+v, want a new answer marked unread", asks.saved[0])
 	}
 }
 

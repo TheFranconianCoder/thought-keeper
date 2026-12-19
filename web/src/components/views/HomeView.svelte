@@ -8,7 +8,6 @@
   import { openAdd } from '../../lib/overlays';
   import { askPath, navigate, router, sourcePath } from '../../lib/router.svelte';
   import { pipelineLabel } from '../../lib/source-state';
-  import { isAskNew } from '../../lib/ask-seen.svelte';
   import { asks, askDisplayTitle } from '../../lib/stores/asks.svelte';
   import { automations } from '../../lib/stores/automations.svelte';
   import { interests } from '../../lib/stores/interests.svelte';
@@ -95,7 +94,7 @@
   $effect(() => {
     if (router.current.view !== 'home') return;
     // The latest-ask list re-reads when a run lands (revision) or a scheduled rule changes. The
-    // rows mark unseen answers from the shared Ask baseline, so reading Start writes nothing.
+    // rows carry each answer's unread flag, so reading Start writes nothing.
     void asks.revision;
     void automations.revision;
     untrack(() => void asks.loadRecent());
@@ -242,7 +241,7 @@
           onclick={() => navigate(askPath(ask.id))}
           use:tooltip={ask.title?.trim() ? ask.question : ''}
         >
-          {#if isAskNew(ask)}<span class="new-dot" aria-hidden="true"></span>{/if}
+          {#if ask.unread}<span class="new-dot" aria-hidden="true"></span>{/if}
           {#if ask.automation}
             <time class="recent-ask-when" datetime={ask.created_at}>
               <span>{shortDate(ask.created_at)}</span>
@@ -428,9 +427,6 @@
   }
 
   .recent-ask-rule {
-    display: inline-flex;
-    align-items: center;
-    gap: 3px;
     color: var(--info);
   }
 

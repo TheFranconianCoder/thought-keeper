@@ -35,13 +35,13 @@ func publishWrites(hub *stream.Hub) func(http.Handler) http.Handler {
 			// The window channel is the shell talking to itself; it changes no data. A command is a
 			// READ that happens to write its own record: it announces itself with its own frame, and
 			// reloading every container for it was a full list read behind every keystroke of the
-			// assistant's field. The reader's watermark likewise announces itself as `reader` and
-			// changes no source: invalidating every list on every activation would make the phone's
-			// "I am here" reload the desktop's pages.
+			// assistant's field. Marking an Ask read likewise announces itself as one targeted `ask`
+			// frame and changes no source: invalidating every list would reload the desktop's pages
+			// just because the phone opened an answer.
 			if strings.Contains(r.URL.Path, "/window/") || strings.HasPrefix(r.URL.Path, "/api/v1/commands") ||
 				strings.HasPrefix(r.URL.Path, "/api/v1/config") ||
 				strings.HasPrefix(r.URL.Path, "/api/v1/automations") ||
-				strings.HasPrefix(r.URL.Path, "/api/v1/reader") {
+				(strings.HasPrefix(r.URL.Path, "/api/v1/asks/") && strings.HasSuffix(r.URL.Path, "/read")) {
 				next.ServeHTTP(w, r)
 				return
 			}

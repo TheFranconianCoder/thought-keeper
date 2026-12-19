@@ -85,55 +85,68 @@ func TestStoreRoundTripsTheAutomationBlock(t *testing.T) {
 	}
 }
 
-// TestCreatedSinceCountsAndPages: the count is the whole batch, the items are the newest page, and
-// the oldest creation is the one that makes the count concrete.
-func TestCreatedSinceCountsAndPages(t *testing.T) {
+// TestUnreadRoundTripsAndAnAbsentKeyMeansRead: a new answer carries the unread flag in its record,
+// while an older record without the key is read.
+func TestUnreadRoundTripsAndAnAbsentKeyMeansRead(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
-	s := New(dir + "/asks")
-	base := time.Date(2026, 12, 11, 8, 0, 0, 0, time.UTC)
-	for i := range 4 {
-		at := base.Add(time.Duration(i) * time.Hour)
-		if err := s.Write(ctx, entities.Ask{ID: ulid.Make(), Question: "q", CreatedAt: at, UpdatedAt: at}); err != nil {
-			t.Fatalf("write: %v", err)
-		}
+	s := New(dir)
+	at := time.Date(2026, 12, 11, 9, 0, 0, 0, time.UTC)
+	unread := entities.Ask{ID: ulid.Make(), Question: "q", Answer: "a", Unread: true, CreatedAt: at, UpdatedAt: at}
+	if err := s.Write(ctx, unread); err != nil {
+		t.Fatalf("write unread: %v", err)
 	}
-	batch, err := s.CreatedSince(ctx, base.Add(30*time.Minute), 2)
-	if err != nil {
-		t.Fatalf("created since: %v", err)
+	got, err := s.Get(ctx, unread.ID)
+	if err != nil || !got.Unread {
+		t.Fatalf("unread flag = %v, %v, want true", got.Unread, err)
 	}
-	if batch.Count != 3 {
-		t.Fatalf("count = %d, want 3", batch.Count)
+	legacy := entities.Ask{ID: ulid.Make(), Question: "q", Answer: "a", CreatedAt: at, UpdatedAt: at}
+	if err := s.Write(ctx, legacy); err != nil {
+		t.Fatalf("write legacy: %v", err)
 	}
-	if len(batch.Asks) != 2 {
-		t.Fatalf("items = %d, want the page of 2", len(batch.Asks))
+	old, err := s.Get(ctx, legacy.ID)
+	if err != nil || old.Unread {
+		t.Fatalf("legacy unread = %v, %v, want false", old.Unread, err)
 	}
-	if !batch.Asks[0].CreatedAt.Equal(base.Add(3 * time.Hour)) {
-		t.Fatalf("first item = %v, want newest first", batch.Asks[0].CreatedAt)
+	if err := os.WriteFile(filepath.Join(dir, "broken.md"), []byte("not a record"), 0o644); err != nil {
+		t.Fatalf("write broken: %v", err)
 	}
-	if !batch.Oldest.Equal(base.Add(time.Hour)) {
-		t.Fatalf("oldest = %v, want %v", batch.Oldest, base.Add(time.Hour))
+	list, err := s.List(ctx, 10, 0)
+	if err != nil || len(list) != 2 {
+		t.Fatalf("list = %d, %v; one malformed file must not hide the rest", len(list), err)
 	}
 }
 
-// TestNewestCreatedSkipsAMalformedFile: one damaged record must not move the batch's baseline.
-func TestNewestCreatedSkipsAMalformedFile(t *testing.T) {
+// TestMarkReadPreservesUpdatedAtIsIdempotentAndNeverRecreates: opening an answer clears only the
+// flag, reports the change once, and a deleted ask stays deleted.
+func TestMarkReadPreservesUpdatedAtIsIdempotentAndNeverRecreates(t *testing.T) {
 	ctx := context.Background()
-	dir := t.TempDir()
-	s := New(dir + "/asks")
-	at := time.Date(2026, 12, 11, 9, 0, 0, 0, time.UTC)
-	if err := s.Write(ctx, entities.Ask{ID: ulid.Make(), Question: "q", CreatedAt: at, UpdatedAt: at}); err != nil {
+	s := New(t.TempDir())
+	created := time.Date(2026, 12, 11, 8, 0, 0, 0, time.UTC)
+	updated := created.Add(2 * time.Minute)
+	a := entities.Ask{ID: ulid.Make(), Question: "q", Answer: "a", Unread: true, CreatedAt: created, UpdatedAt: updated}
+	if err := s.Write(ctx, a); err != nil {
 		t.Fatalf("write: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "asks", "broken.md"), []byte("not a record"), 0o644); err != nil {
-		t.Fatalf("write broken: %v", err)
+	got, changed, err := s.MarkRead(ctx, a.ID)
+	if err != nil || !changed {
+		t.Fatalf("mark read = %v, %v, want a change", changed, err)
 	}
-	newest, err := s.NewestCreated(ctx)
-	if err != nil {
-		t.Fatalf("newest: %v", err)
+	if got.Unread || !got.UpdatedAt.Equal(updated) {
+		t.Fatalf("after mark = %+v, want read with preserved updated", got)
 	}
-	if !newest.Equal(at) {
-		t.Fatalf("newest = %v, want %v", newest, at)
+	if _, changed, err := s.MarkRead(ctx, a.ID); err != nil || changed {
+		t.Fatalf("second mark = %v, %v, want no change", changed, err)
+	}
+	read, err := s.Get(ctx, a.ID)
+	if err != nil || read.Unread || !read.UpdatedAt.Equal(updated) {
+		t.Fatalf("stored = %+v, %v", read, err)
+	}
+	if err := s.Delete(ctx, a.ID); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	if _, _, err := s.MarkRead(ctx, a.ID); err == nil {
+		t.Fatal("MarkRead recreated a deleted ask")
 	}
 }
 

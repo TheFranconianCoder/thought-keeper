@@ -232,22 +232,6 @@ export interface QueueCounts {
   interests?: InterestShare[];
 }
 
-/** ReaderState is the vault's shared Ask reader state: `asks_seen_at` bounds the finished answers
- *  the Ask list has not been opened on yet. One record per vault, never per client; an absent
- *  instant means the batch has not been acknowledged yet. */
-export interface ReaderState {
-  asks_seen_at?: string;
-}
-
-/** ReaderActivation is the answer to the Ask list becoming active. `since` is the baseline it marks
- *  from (absent on the vault's first acknowledgment, when nothing is unseen); `seen_at` is the
- *  watermark after the call. */
-export interface ReaderActivation {
-  since?: string;
-  seen_at: string;
-  first?: boolean;
-}
-
 /** SourceLink is one URL a document links to that already IS a source: the vault's own page for it. */
 export interface SourceLink {
   url: string;
@@ -493,6 +477,8 @@ export interface AskSummary {
   source?: string;
   /** The provenance of a scheduled answer: the rule, its current name and the covered window. */
   automation?: AskAutomation;
+  /** True for a finished answer the reader has not opened yet. */
+  unread?: boolean;
   created_at: string;
   updated_at: string;
 }

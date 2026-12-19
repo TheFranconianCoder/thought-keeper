@@ -140,33 +140,28 @@ func TestHubCoalescesStateEvents(t *testing.T) {
 	}
 }
 
-// TestHubKeepsEachReaderBatchApart is the regression for ADR 0018's delivery rule: the reader frame
-// carries one instant per batch, and neither batch subsumes the other, so a lagging subscriber must
-// receive both. Coalescing `reader` by type alone swallowed one list's settle.
-func TestHubKeepsEachReaderBatchApart(t *testing.T) {
+// TestHubKeepsEachAskReadApart: opening two answers in quick succession must reach a lagging window
+// for both rows, so `ask` frames coalesce per answer id instead of by type alone.
+func TestHubKeepsEachAskReadApart(t *testing.T) {
 	h := NewHub()
 	s := h.Subscribe()
 	defer h.Unsubscribe(s)
 
-	h.Publish("reader", map[string]any{"scope": "sources", "seen_at": "2026-12-11T09:00:00Z"})
-	h.Publish("reader", map[string]any{"scope": "asks", "seen_at": "2026-12-11T10:00:00Z"})
+	h.Publish("ask", map[string]any{"id": "a1", "unread": false})
+	h.Publish("ask", map[string]any{"id": "a2", "unread": false})
 
-	got := map[string]string{}
+	got := map[string]bool{}
 	for range 2 {
 		ev := next(t, s)
-		if ev.Type != "reader" {
-			t.Fatalf("event = %s, want reader", ev.Type)
+		if ev.Type != "ask" {
+			t.Fatalf("event = %s, want ask", ev.Type)
 		}
 		data, _ := ev.Data.(map[string]any)
-		scope, _ := data["scope"].(string)
-		seenAt, _ := data["seen_at"].(string)
-		got[scope] = seenAt
+		id, _ := data["id"].(string)
+		got[id] = true
 	}
-	if got["sources"] != "2026-12-11T09:00:00Z" {
-		t.Errorf("sources batch = %q, want the source instant delivered", got["sources"])
-	}
-	if got["asks"] != "2026-12-11T10:00:00Z" {
-		t.Errorf("asks batch = %q, want the answer instant delivered", got["asks"])
+	if !got["a1"] || !got["a2"] {
+		t.Errorf("ask frames = %v, want both rows delivered", got)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
 	defer cancel()
@@ -175,25 +170,25 @@ func TestHubKeepsEachReaderBatchApart(t *testing.T) {
 	}
 }
 
-// TestHubCoalescesOneReaderBatch: two frames of the SAME batch still mean "only the newest instant
-// matters", so they share one slot.
-func TestHubCoalescesOneReaderBatch(t *testing.T) {
+// TestHubCoalescesOneAskRead: two frames for the SAME answer mean the same read state, so they
+// share one slot.
+func TestHubCoalescesOneAskRead(t *testing.T) {
 	h := NewHub()
 	s := h.Subscribe()
 	defer h.Unsubscribe(s)
 
-	h.Publish("reader", map[string]any{"scope": "sources", "seen_at": "2026-12-11T09:00:00Z"})
-	h.Publish("reader", map[string]any{"scope": "sources", "seen_at": "2026-12-11T11:00:00Z"})
+	h.Publish("ask", map[string]any{"id": "a1", "unread": false})
+	h.Publish("ask", map[string]any{"id": "a1", "unread": false})
 
 	ev := next(t, s)
 	data, _ := ev.Data.(map[string]any)
-	if seenAt, _ := data["seen_at"].(string); seenAt != "2026-12-11T11:00:00Z" {
-		t.Errorf("coalesced reader = %v, want the newest instant", ev.Data)
+	if id, _ := data["id"].(string); id != "a1" {
+		t.Errorf("coalesced ask = %v, want a1", ev.Data)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
 	defer cancel()
 	if msg, ok := s.Next(ctx); ok {
-		t.Fatalf("unexpected extra event for the same batch: %s", msg)
+		t.Fatalf("unexpected extra event for the same ask: %s", msg)
 	}
 }
 

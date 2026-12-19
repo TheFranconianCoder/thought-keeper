@@ -18,7 +18,7 @@ func TestSourceFromPartialCarriesTheAttachment(t *testing.T) {
 	}
 }
 
-// TestSourceImportedAtKeepsTheSubSecondPart: the reader's seen watermark is an exact imported_at, and
+// TestSourceImportedAtKeepsTheSubSecondPart: time windows compare exact imported_at values, and
 // a source that arrived in the same second as the last acknowledgment must still be able to count as
 // new. Rounding the arrival to the second made it look OLDER than the watermark.
 func TestSourceImportedAtKeepsTheSubSecondPart(t *testing.T) {
