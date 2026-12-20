@@ -16,7 +16,7 @@
 // This worker is deliberately NOT the update signal. It changes no file between builds, so an open window
 // would never hear about a new one; the build writes /build.json instead, and the window compares the
 // entry chunk its document loaded with the one that file names (see web/src/lib/update.svelte.ts).
-const CACHE = 'thought-keeper-v4';
+const CACHE = 'thought-keeper-v5';
 
 // SHELL is the part of the app that must be there before anything is asked of the network: the document
 // itself, the manifest, and the icons the platform and the tab use. The hashed /assets/* files are NOT
