@@ -331,9 +331,9 @@ One SSE connection (`GET /api/v1/events`) replaces polling. Event types:
 
 - **Never generate the project logo with AI**: `design/pictograms/thought-keeper.svg` (in the
   studio-page repo) is the source of truth.
-- The app icons are the pictogram reframed as a squircle: the quartic superellipse
-  (`x⁴ + y⁴ = r⁴`) in `web/scripts/render-icons.mjs`. `web/icons/pictogram.svg` is the artwork
-  source, and `task icons` derives the rest.
+- The app icons are the studio pictogram on its quartic-squircle tile (`x⁴ + y⁴ = r⁴`).
+  `web/icons/pictogram.svg` is the artwork copy from
+  `studio-page/design/pictograms/thought-keeper.svg`, and `task icons` derives the rest.
 - `web/public/sw.js` precaches the shell (document, manifest, icons) and is **network-first** for the
   document. The API is deliberately **not cached**: this app *is* a local service, and a cached
   answer about the vault would be a lie exactly when the service is down.

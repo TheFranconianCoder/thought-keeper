@@ -441,9 +441,10 @@ records are specified in **`docs/storage.md`**.
   rewrite of an earlier one.
 - **Never generate the project logo with AI**: `design/pictograms/thought-keeper.svg` is the source
   of truth; re-render with `task pictograms -- --only thought-keeper` in `studio-page`.
-- **The app icons are the pictogram reframed as a squircle** (a quartic superellipse,
-  `x⁴ + y⁴ = r⁴`); `web/icons/pictogram.svg` is the artwork source, `web/scripts/render-icons.mjs`
-  derives everything. `internal/web/dist/*` is a build output — never edit it there.
+- **The app icons are the studio pictogram on its quartic-squircle tile** (`x⁴ + y⁴ = r⁴`);
+  `web/icons/pictogram.svg` is the artwork copy from
+  `studio-page/design/pictograms/thought-keeper.svg`, and `web/scripts/render-icons.mjs` derives
+  everything. `internal/web/dist/*` is a build output — never edit it there.
 - Bumping a cached asset (an icon) means bumping the service worker's cache name in
   `web/public/sw.js`.
 - The studio-page description and this document must stay consistent. The studio-page update is the
