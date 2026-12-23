@@ -4,8 +4,17 @@
  * The pictogram in `web/icons/pictogram.svg` (a copy of
  * `studio-page/design/pictograms/thought-keeper.svg`) is the artwork — the machined-gloss
  * project mark on its quartic-squircle tile (`x⁴ + y⁴ = r⁴`). It is never redrawn, only
- * reframed: the squircle icon keeps the transparent corners, while full-bleed variants put
- * the graphite background behind them for platforms that mask the icon themselves.
+ * reframed: the squircle icon keeps the transparent corners, while the full-bleed Apple touch
+ * icon puts the graphite background behind it for iOS's own mask. The maskable icons drop the
+ * drawn squircle entirely, fill the canvas with the tile's graphite light, and scale the glyph
+ * into the central 80% safe-zone circle so Android/One UI's adaptive-icon crop does not cut
+ * the artwork or zoom it to the edges.
+ *
+ * Icons are exported at 192 and 512 px for both the `any` and `maskable` purposes: 512 px
+ * covers Android's 108 dp adaptive-icon canvas even at xxxhdpi (432 px). The SVG stays the
+ * favicon and in-app mark; it is not offered as a manifest icon because platforms rasterize it
+ * at unpredictable sizes. Manifest URLs carry a `?v=N` cache-buster: bump it together with the
+ * service-worker cache whenever icon bytes change.
  *
  *   node scripts/render-icons.mjs          # write the icons
  *   node scripts/render-icons.mjs --check  # only report what would change
@@ -64,13 +73,40 @@ function appIconSvg(pictogram) {
         );
 }
 
-/** fullBleedSvg is the square, opaque variant: for icons the platform masks itself (the
- *  maskable one and iOS's apple-touch-icon). */
+/** fullBleedSvg is the square, opaque variant for iOS's apple-touch-icon, which applies its
+ *  own squircle mask to an opaque square. */
 function fullBleedSvg(pictogram) {
     return appIconSvg(pictogram).replace(
         /(<svg\b[^>]*>)/,
         `$1\n  <rect width="${SIZE}" height="${SIZE}" fill="${BACKGROUND}" />`
     );
+}
+
+/** Maskable safe-zone scale: Android/One UI treats the bitmap as an adaptive icon, masks it
+ *  with its own shape and crops its outer bleed. Keeping the glyph within the central 80%
+ *  circle leaves the platform in charge of the silhouette and avoids an enlarged, edge-to-edge
+ *  mark. */
+const MASKABLE_SCALE = 0.85;
+
+/** maskableSvg is the full-bleed Android icon: no drawn squircle or rim, the tile gradient
+ *  fills the whole canvas, and the glyph is centred inside the 80% safe zone. */
+function maskableSvg(pictogram) {
+    let svg = appIconSvg(pictogram);
+    svg = svg.replace(/\n    <path id="tile-shape" d="[^"]*\/>/, '');
+    svg = svg.replace(
+        /\n  <use href="#tile-shape" fill="url\(#tile\)"\/>\n  <use href="#tile-shape" fill="url\(#tileSheen\)"\/>/,
+        `\n  <rect width="${SIZE}" height="${SIZE}" fill="url(#tile)" />\n  <rect width="${SIZE}" height="${SIZE}" fill="url(#tileSheen)" />`
+    );
+    svg = svg.replace(
+        /\n  <g transform="translate\(256 256\) scale\(0\.(?:9765625|953125)\) translate\(-256 -256\)">\s*<use href="#tile-shape"[^>]*\/>\s*<\/g>/g,
+        ''
+    );
+    svg = svg.replace(
+        /\n  <g filter="url\(#lift\)">/,
+        `\n  <g transform="translate(256 256) scale(${MASKABLE_SCALE}) translate(-256 -256)">\n  <g filter="url(#lift)">`
+    );
+    svg = svg.replace(/\n<\/svg>\s*$/, '\n  </g>\n</svg>\n');
+    return svg;
 }
 
 async function png(svg, size, { alpha }) {
@@ -90,9 +126,12 @@ const main = async () => {
     const squircle = appIconSvg(pictogram);
 
     await write(path.join(PUBLIC, 'icon.svg'), Buffer.from(squircle));
-    await write(path.join(PUBLIC, 'icon-192.png'), await png(squircle, 192, { alpha: true }));
-    await write(path.join(PUBLIC, 'icon-512.png'), await png(squircle, 512, { alpha: true }));
-    await write(path.join(PUBLIC, 'icon-maskable-512.png'), await png(fullBleedSvg(pictogram), 512, { alpha: false }));
+    const fullBleed = fullBleedSvg(pictogram);
+    const maskable = maskableSvg(pictogram);
+    for (const size of [192, 512]) {
+        await write(path.join(PUBLIC, `icon-${size}.png`), await png(squircle, size, { alpha: true }));
+        await write(path.join(PUBLIC, `icon-maskable-${size}.png`), await png(maskable, size, { alpha: false }));
+    }
     // iOS never sees the SVG and does not read `purpose: maskable`: it wants a plain 180 px
     // square and applies its own squircle.
     await write(

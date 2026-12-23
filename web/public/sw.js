@@ -16,7 +16,7 @@
 // This worker is deliberately NOT the update signal. It changes no file between builds, so an open window
 // would never hear about a new one; the build writes /build.json instead, and the window compares the
 // entry chunk its document loaded with the one that file names (see web/src/lib/update.svelte.ts).
-const CACHE = 'thought-keeper-v5';
+const CACHE = 'thought-keeper-v8';
 
 // SHELL is the part of the app that must be there before anything is asked of the network: the document
 // itself, the manifest, and the icons the platform and the tab use. The hashed /assets/* files are NOT
@@ -26,9 +26,10 @@ const SHELL = [
 	'/',
 	'/manifest.webmanifest',
 	'/icon.svg',
-	'/icon-192.png',
-	'/icon-512.png',
-	'/icon-maskable-512.png',
+	'/icon-192.png?v=3',
+	'/icon-512.png?v=3',
+	'/icon-maskable-192.png?v=3',
+	'/icon-maskable-512.png?v=3',
 	'/apple-touch-icon.png',
 ];
 
@@ -134,7 +135,8 @@ self.addEventListener('fetch', (event) => {
 		return;
 	}
 	// Everything the app is made of, under a name that changes with the build.
-	if (url.pathname.startsWith('/assets/') || SHELL.includes(url.pathname)) {
+	const shellKey = `${url.pathname}${url.search}`;
+	if (url.pathname.startsWith('/assets/') || SHELL.includes(shellKey) || SHELL.includes(url.pathname)) {
 		event.respondWith(cacheFirst(req));
 		return;
 	}

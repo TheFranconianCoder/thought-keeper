@@ -444,8 +444,13 @@ records are specified in **`docs/storage.md`**.
 - **The app icons are the studio pictogram on its quartic-squircle tile** (`x⁴ + y⁴ = r⁴`);
   `web/icons/pictogram.svg` is the artwork copy from
   `studio-page/design/pictograms/thought-keeper.svg`, and `web/scripts/render-icons.mjs` derives
-  everything. `internal/web/dist/*` is a build output — never edit it there.
-- Bumping a cached asset (an icon) means bumping the service worker's cache name in
-  `web/public/sw.js`.
+  the 192/512 px `any` and `maskable` PNGs, the Apple touch icon and the tray icon. The
+  maskable icons are full-bleed without a drawn squircle/rim, with the glyph inside the central
+  80% safe-zone circle. Keep the manifest on PNGs only (`/icon.svg` is the favicon and in-app
+  mark, not a manifest icon) so Android launchers and splash screens never rasterize the SVG at
+  an arbitrary size.
+  `internal/web/dist/*` is a build output — never edit it there.
+- Bumping a cached asset (an icon) means bumping both the manifest icon cache-buster (`?v=N`
+  on the icon URLs) and the service worker's cache name in `web/public/sw.js`.
 - The studio-page description and this document must stay consistent. The studio-page update is the
   separate final step after a code refactor.

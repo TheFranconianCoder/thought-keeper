@@ -333,7 +333,14 @@ One SSE connection (`GET /api/v1/events`) replaces polling. Event types:
   studio-page repo) is the source of truth.
 - The app icons are the studio pictogram on its quartic-squircle tile (`x⁴ + y⁴ = r⁴`).
   `web/icons/pictogram.svg` is the artwork copy from
-  `studio-page/design/pictograms/thought-keeper.svg`, and `task icons` derives the rest.
+  `studio-page/design/pictograms/thought-keeper.svg`, and `task icons` derives the rest:
+  `any` and `maskable` PNGs at 192 and 512 px (512 covers the 108 dp adaptive canvas at
+  xxxhdpi), the 180 px Apple touch icon, and the 32 px tray icon. The maskable icons
+  are full-bleed (no drawn squircle or rim; the tile gradient fills the canvas) with the glyph
+  scaled into the central 80% safe-zone circle, so One UI/Android's adaptive mask owns the
+  silhouette. `/icon.svg` stays the favicon and in-app mark; it is not listed in the manifest
+  so Android never rasterizes it unpredictably. Icon URLs in the manifest carry a `?v=N`
+  cache-buster; bump it and the service-worker cache name together whenever icon bytes change.
 - `web/public/sw.js` precaches the shell (document, manifest, icons) and is **network-first** for the
   document. The API is deliberately **not cached**: this app *is* a local service, and a cached
   answer about the vault would be a lie exactly when the service is down.
