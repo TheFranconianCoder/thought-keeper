@@ -1,7 +1,7 @@
-# Thought Keeper — retrieval (vectorless)
+# Thought Keeper: retrieval (vectorless)
 
 No embeddings and no vector database. Retrieval is reasoning over **hierarchies, indexes, the
-association layer and lexical search**. `similarity ≠ relevance`.
+association layer and lexical search**.
 
 ## 1. Substrates
 
@@ -9,14 +9,14 @@ The agent picks the substrate that fits the question:
 
 | Substrate | What it is | Tool / endpoint |
 | --- | --- | --- |
-| Claim topics | the shelf: the names the claims may be filed under, most used first, with the names the question resolves onto in front (a head of 80, not a dump — one tool answer is cut at 6 kB, 8 kB in Ask) | `list_topics` |
+| Claim topics | the shelf: the names the claims may be filed under, most used first, with the names the question resolves onto in front (a head of 80 entries; one tool answer is cut at 6 kB, 8 kB in Ask) | `list_topics` |
 | Lexical search | FTS5 over claims; the Sources layer matches the list fields (title, original name, URL, tags), answerable in any vault language; a **partial id** finds the claim (a ULID prefix) or the source (a hash prefix). Ask reads it as a **page** (eight hits with claim and body, `next_offset` while more exist) | `search`, `GET /search` |
 | Claim proximity | the same cluster, and separately the same topic | `GET /atoms/{id}/related` |
 | Source recency | the newest sources in one window over one timestamp (arrival, the last material body change, or either), paged, with a short overview excerpt and a `new`/`updated` mark | `list_sources`, `read_source_summary`, `read_source_change` |
 | Tree index (PageIndex) | per-source hierarchical tree | `read_source_node` (distill), `GET /sources/{hash}/tree` |
 | Interest match | a standing rule's terms read against a source's topics, claim texts, title and labels | the read-later queue (`?readlater=1`) |
 
-**The tree is built once per source.** Retrieval mimics a human using a table of contents: read the
+**The tree is built once per source.** Retrieval follows a table of contents: read the
 outline, reason about which part is relevant, open the part, cite it. An outline stores structure
 and references into the readable text, never a second copy of the text.
 
@@ -36,7 +36,7 @@ use.
 - Search uses the **set of languages present in the vault** to choose suffixes and stems, plus a
   language-independent **prefix family**: `chao*` covers `Chaos` and `chaotisch`; `map*` covers
   `map`/`maps`.
-- **Exact terms are tried first.** The expansion is a recall fallback, never a fuzzy replacement.
+- **Exact terms are tried first.** The expansion is a recall fallback rather than a fuzzy replacement.
 - The language hint **tunes** search; it never filters a result.
 - Ask includes the vault's language set in its prompt, so a question can be answered against sources
   in another language.
@@ -44,8 +44,7 @@ use.
 ## 3. Interest matching is a standing lexical read
 
 An **interest** is a named rule that watches NEW sources. Its match is the same lexical substrate as
-search, applied to one source at a time and turned into a BAND, never a score the reader has to
-trust:
+search, applied to one source at a time and turned into a BAND rather than a raw score:
 
 | Signal | Weight |
 | --- | --- |
@@ -58,22 +57,21 @@ trust:
 
 - **Folding and word families are shared with search** (`core/textmatch`): "caching" and "cache",
   "Chaos" and "chaotisch", "Häuser" and "Haus". The matcher is intentionally STRICTER than the
-  search's recall ladder — it does not use the short prefix family, because a three-letter prefix of
+  search's recall ladder: it does not use the short prefix family, because a three-letter prefix of
   "rust" would also catch "Russia".
 - **Only a strong match queues a source** (the read-later queue); a weak one is shown in the source's
   rail as a suggestion. One mention is easy to produce by accident; two are a theme.
 - **It looks forward only.** A source that arrived before the rule existed is never queued by it; the
   editor's explicit "queue the existing matches" checkbox is the one backfill.
-- **The evidence is the answer.** Every match names the terms and what they hit (a topic, N claims, a
+- **Evidence:** every match names the terms and what they hit (a topic, N claims, a
   label, the title), and "not this interest" records a veto in the rule's file. Nothing is written
   into the source's tags or record.
 - **No model and no embeddings run in the loop.** The incremental pass is a few string comparisons
   over the claims the source already has; the editor's preview reads the vault through FTS5 once.
-- **Why a rule never lives in a cache:** the matches are a function of the current rule and the
-  current claims. Computing them on demand means an edit can never leave a stale membership behind —
-  and `reindex` has nothing to rebuild.
+- **Matches are computed on demand:** they depend on the current rule and the
+  current claims, so an edit cannot leave a stale membership behind and `reindex` has nothing to rebuild.
 
-## 4. What is not a part
+## 4. Navigation blocks and parts
 
 A **navigation block** is not a part: a short block of Markdown links and list markers is dropped by
 the outline builder and never counts as a part. A page with no heading keeps the page-per-node
@@ -96,10 +94,10 @@ never consulted).
   `updated`), or either (`any`; "new or updated"). Ask's `since` is a **rolling** window (`7d` is the
   last seven days), because Ask has no reader timezone; the assistant resolves calendar terms in the
   reader's timezone and hands the Sources list absolute instants.
-- **New wins.** A source that arrived inside the window is new even when its page also changed, and
+- **New takes precedence.** A source that arrived inside the window is new even when its page also changed, and
   the `updated` set excludes arrivals inside the window. The two sets are disjoint, so
   `new_count + updated_count == total`.
-- **Only a material replacement is a change.** `url_changed_at` moves only when the stored readable
+- **Change definition:** `url_changed_at` moves only when the stored readable
   body was replaced above the capture thresholds; a fetch that answered the same page, a title
   correction, a wiki page edit and a provisional feed copy completed by its page are not changes.
   Only a URL page can be updated, and only the last change is stored. `read_source_change` reads
@@ -120,11 +118,11 @@ never consulted).
 - Every answer is saved as an Ask record (`asks/<run-id>.md`), so an answer stays traceable to its
   run, its tool steps and the claims and sources it cited.
 
-## 6. A claim's neighbours
+## 6. Claim neighbors
 
 The Claims detail view calls `/atoms/{id}/related`, which returns **two disjoint lists**: the claim's
-**cluster peers** and the other claims under the **same topic**. They answer different questions —
-"what does this claim travel with?" and "what else is filed here?" — so the view shows them as two
+**cluster peers** and the other claims under the **same topic**. They answer different questions
+("what does this claim travel with?" and "what else is filed here?"), so the view shows them as two
 sections instead of one ranking. A cluster is many-to-many: a claim can travel with several groups,
 and the peer list is the only place that becomes visible. `read_atom` returns the same peers (bounded to
 eight, id + claim + topic) so the model can open one if it needs the body.
@@ -132,8 +130,8 @@ eight, id + claim + topic) so the model can open one if it needs the body.
 ## 7. The in-app finders
 
 - The **search palette** (top bar, `⌘K` / `Ctrl K`) searches claims first and can switch to sources.
-  The Sources layer uses the **same text fields as the Sources list** — title, original name, URL,
-  human tags and auto tags — ordered by vault arrival. It does not scan the outline node table, so a
+  The Sources layer uses the **same text fields as the Sources list** (title, original name, URL,
+  human tags and auto tags), ordered by vault arrival. It does not scan the outline node table, so a
   search never waits on the whole node index; it matches metadata, not the overview prose.
 - **Claims** also has its local FTS5 finder in the list.
 - There is no separate search page: the palette is the one global finder, and claims remain
@@ -141,5 +139,5 @@ eight, id + claim + topic) so the model can open one if it needs the body.
 
 ## 8. Scale
 
-FTS5 and hashed sharding handle tens of thousands of objects. When navigation feels lossy, the
-vectorless answer is a better hierarchy — never a vector store.
+FTS5 and hashed sharding handle tens of thousands of objects. When navigation loses precision, use a
+better hierarchy rather than a vector store.

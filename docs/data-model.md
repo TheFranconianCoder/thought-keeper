@@ -1,14 +1,14 @@
-# Thought Keeper — data model and index
+# Thought Keeper: data model and index
 
 Entities, identifiers, the SQLite schema and the derived values that are never stored. The vault
-files themselves are described in `storage.md`; the index is a **cache** and never decides what is
-true.
+files themselves are described in `storage.md`; the index is a **cache** and is never the source of
+truth.
 
 ## 1. Entities
 
 | Entity | Meaning |
 | --- | --- |
-| `Source` | An immutable input: `id`, `hash`, `kind`, `ext`, `path`, `url`, `title`, `original_name`, `tags` (human labels), `auto_tags` (derived labels) and `auto_tags_at`, the reader's marks (`favorite_at`, `read_later_at`, `read_later_done_at`, `read_later_manual`, `read_later_via`), `bytes`, `pages`, `tree_state`, `steps`, `url_status`, `url_checked_at`, `url_changed_at` (the last time the stored snapshot's BODY was REPLACED — the event threshold is `capture.change_min_words` / `change_min_percent` / `change_min_word_length`; a drift below it keeps the bytes, a title change is a correction and never touches this column, and `url_checked_at` is only the last fetch), `bookmark`, `meta`. |
+| `Source` | An immutable input: `id`, `hash`, `kind`, `ext`, `path`, `url`, `title`, `original_name`, `tags` (human labels), `auto_tags` (derived labels) and `auto_tags_at`, the reader's marks (`favorite_at`, `read_later_at`, `read_later_done_at`, `read_later_manual`, `read_later_via`), `bytes`, `pages`, `tree_state`, `steps`, `url_status`, `url_checked_at`, `url_changed_at` (the last time the stored snapshot's BODY was REPLACED: the event threshold is `capture.change_min_words` / `change_min_percent` / `change_min_word_length`; a drift below it keeps the bytes, a title change is a correction and never touches this column, and `url_checked_at` is only the last fetch), `bookmark`, `meta`. |
 | `SourceNode` | A tree node: `node_id`, `parent_id`, `depth`, `ord`, `title`, `summary`, `start_page`, `end_page`, `text_hash`. |
 | `Atom` | One claim: `id`, `topic`, `claim`, `type`, `status`, `body`, `sources`. |
 | `WikiPage` | User-authored Markdown: `id`, `title`, `tags` (human), `auto_tags` (derived), `urls`, `source` (stable `WikiHash`), `favorite_at`, timestamps, body. |
@@ -23,7 +23,7 @@ true.
 | `Automation` | One standing question: `slug` (identity), `name`, `question`, optional `source` scope, `schedule` (`kind`, `time`, `weekday`, `day`), `zone`, `enabled`, `created`, `updated`, and the scheduler's run block (`last_due_at`, `last_run_at`, `last_run_id`, `last_status`, `last_error`, `last_ok_at`). A FILE record (`automations/<slug>.md`), not an index entity; occurrences and the window are pure arithmetic over it. |
 | `Run` | One run: `op` (`pipeline` \| `query` \| `lint` \| `vocabulary` \| `tag` \| `summary`), `step` (capture/outline/distill/cluster), model, tokens, status, and the question for a query. |
 | `StepRecord` | One tool call of a run: `tool`, argument/result digests, error flag, duration. |
-| `Command` | One assistant request: `id`, `text`, `lens`, `criteria`, `items` (the materialized set, in order), `total`/`vault`/`scanned`, `url`, `generated`, `created`. A FILE record (`commands/<id>.md`), short-lived, with **no index table** — the directory is read directly, like `asks/`, and `reindex` leaves it alone. |
+| `Command` | One assistant request: `id`, `text`, `lens`, `criteria`, `items` (the materialized set, in order), `total`/`vault`/`scanned`, `url`, `generated`, `created`. A FILE record (`commands/<id>.md`), short-lived, with **no index table**: the directory is read directly, like `asks/`, and `reindex` leaves it alone. |
 
 ## 2. Identifiers
 
@@ -36,7 +36,7 @@ true.
 
 `index.db` lives in the vault root and belongs to exactly one vault. It is derived: `reindex` +
 `rebuild-trees` rebuild it from `sources/`, `atoms/`, `wiki/`, `clusters/` and the vocabulary. The
-index is disposable — deleting it loses nothing but time.
+index is disposable: deleting it loses nothing but time.
 
 ### Migrations
 
@@ -64,7 +64,7 @@ database thrown away. The initial file writes the shape marker (`PRAGMA user_ver
 
 A mismatch is a state the app **reports and never repairs**: the index lives in the user's vault.
 The start-up log, `GET /api/v1/status` (`index.outdated`) and `thought-keeper status` carry the
-sentence — which file it is and what to do ("delete it and reindex; the vault is the truth").
+sentence: which file it is and what to do ("delete it and reindex; the vault is the truth").
 
 ### Tables
 
@@ -106,7 +106,7 @@ Notes that matter:
   is a record (`changed_at` in `<hash>.meta`) restored by a reindex. A title change is a **correction**,
   not a change: it lives in `sources.title` (mirrored from the record with `SetTitle`) and in the
   snapshot's frontmatter, and it never sets `url_changed_at`. The Sources list orders by
-  **activity** — `COALESCE(url_changed_at, imported_at)` — so a materially rewritten page takes its change time
+  **activity** (`COALESCE(url_changed_at, imported_at)`), so a materially rewritten page takes its change time
   and rises like an arrival does, while a check that answered the same page moves nothing, and a
   retitled row keeps its place. The `changed=1` filter selects exactly the non-NULL rows.
 - **A source window bounds exactly ONE timestamp.** `activity` chooses it: `added` (arrival,
@@ -114,7 +114,7 @@ Notes that matter:
   `any` (either). `since` is inclusive, `until` exclusive, and a zero bound is open. **New wins:** a
   source that arrived inside the window is new even when its page also changed, so the `updated`
   half excludes arrivals inside the window and the two sets are disjoint. Only a URL page can be
-  updated, and only the LAST change is stored — an earlier change inside the window is invisible
+  updated, and only the LAST change is stored: an earlier change inside the window is invisible
   once a later one is recorded. `published_at` is shown, never ordered or filtered on.
 - **`sources.favorite_at` / `read_later_*`** mirror the reader's marks from the source record. The
   record is the truth; `reindex` restores the columns from it. The queue is "open" exactly when
@@ -151,14 +151,14 @@ Notes that matter:
 Set per connection in the DSN: `journal_mode=WAL`, `busy_timeout=5000`, `foreign_keys=ON`,
 `synchronous=NORMAL`. The pool is small (4), not one connection: WAL lets readers and the writer work
 at the same time, and a single connection let one slow aggregate stall every write. An in-memory
-index keeps **one** connection — every connection to `:memory:` is a separate database.
+index keeps **one** connection; every connection to `:memory:` is a separate database.
 
 ## 4. Derived values (never stored, always computed)
 
 - `clusters_of(atom) = cluster_atoms WHERE atom_id = atom.id`
 - `atoms_of(cluster) = cluster_atoms WHERE cluster_id = cluster.id`
 - `topic_counts` (claim topics, with claim counts)
-- `unclustered = atoms with no cluster_atoms row` — the backlog of step 4
+- `unclustered = atoms with no cluster_atoms row`: the backlog of step 4
 - `read_later` = open queue count; `read_later_interests` = open entries with a non-empty
   `read_later_via`; `favorites` = starred sources. The queue's per-interest slice is
   `read_later_via` matching a slug
@@ -189,11 +189,11 @@ index keeps **one** connection — every connection to `:memory:` is a separate 
 It never decides from the index alone: the vault is the truth and the index is the cache. The
 append-only audit (`runs`, `run_steps`, `lint_findings`) is not touched.
 
-**A rebuild must not destroy what it cannot read.** Three rules hold it to that, and they exist
-because one timed-out rebuild once trashed thousands of claims:
+**Rebuild safety rules:** three rules prevent a rebuild from destroying data it cannot read, and
+they exist because one timed-out rebuild once trashed thousands of claims:
 
 - **An unreadable claim file aborts the pass.** A file that cannot be decoded (or carries no id) is
-  reported, never skipped — a missing row must never be mistaken for a lost claim.
+  reported, never skipped: a missing row must never be mistaken for a lost claim.
 - **A failed lookup is not a missing source.** A source is gone only when neither its record nor its
   object is there. Any other error (a canceled context included) aborts the rebuild.
 - **A partial atom phase never re-arms parts.** If any claim could not be indexed, the part records

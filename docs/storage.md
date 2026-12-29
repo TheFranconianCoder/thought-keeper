@@ -1,7 +1,7 @@
-# Thought Keeper — vault, artifacts and conventions
+# Thought Keeper: vault, artifacts and conventions
 
 How the vault is laid out, what a source, an atom, a wiki page and a cluster are as **files**, and
-which files are records (the truth) and which are caches (rebuildable). The domain reference is
+which files are records (the source of truth) and which are caches (rebuildable). The domain reference is
 `AGENTS.md`; the steps and their scheduling live in `pipeline.md`; the index schema lives in
 `data-model.md`.
 
@@ -45,10 +45,10 @@ greppable, worth versioning and backing up. The app never treats a directory as 
 └── (.git/ if you version the vault — the app keeps .gitignore current)
 ```
 
-The four directories answer four questions: *what did the source say* (`sources/`), *what did the
-human write* (`wiki/`), *what do we now believe* (`atoms/`), *what travels together* (`clusters/`).
-A cluster is never a destination: it exists to answer "which claims belong with this one?". A wiki
-page is a destination, because a human authored it.
+The four directories hold four kinds of data: source content (`sources/`), human-authored pages
+(`wiki/`), claims (`atoms/`) and titleless associations (`clusters/`). A cluster is never a
+destination: it exists to answer "which claims belong with this one?". A wiki page is a destination
+because a human authored it.
 
 **The vault's own settings.** `vault.yaml` is optional and holds the knobs that describe the corpus
 rather than the machine: the language the agent writes in (`language.claims`, `language.summary`),
@@ -56,22 +56,22 @@ the capture cadences and thresholds (`capture.*`), the OCR languages (`ocr.langu
 assistant's history window (`assistant.retention`) and the whole cluster arithmetic (`cluster.*`).
 A key the file declares wins over the machine's config, so the settings travel with the vault; a key
 it leaves out falls back to the machine, so a vault without the file behaves exactly as before. The
-app writes only the keys a save touched and never rewrites the rest; delete a line — or the whole
-file — to fall back. It is a **record**: version it with the vault.
+app writes only the keys a save touched and never rewrites the rest; delete a line or the whole
+file to fall back. It is a **record**: version it with the vault.
 
 ## 2. Sidecars
 
 | Sidecar | belongs to | holds | kind |
 | --- | --- | --- | --- |
-| `<hash>.capture.md` | a source whose bytes are not readable (a PDF, an EPUB) or a wiki page representation | the content as readable Markdown | **cache** — re-derivable (`capture`) |
-| `<hash>.meta` | a source | what the source **is** (kind, language, URL, identity), its title, **the date it declares for itself and the layer that found it**, **the arrival (`imported_at`)**, **a detected listing's article cards and pager (`listing_items`, `listing_next`)**, **the last time its readable content materially changed**, **human tags**, **auto tags** and when they were derived, the reader's **favorite** and **read-later** marks, the state of capture/outline/distill and the part records | **record** — the file IS the truth |
-| `<hash>.outline` | a source | the node tree with references into the readable text, and two hashes per node: the exact text and a whitespace-normalized one (the rebuild tolerance) | **cache** — re-derivable (`rebuild-trees`) |
-| `<hash>.summary.md` | a source | its **overview**, written from the claims after a complete distill | **cache** — regenerated from the claims (a model writes it, so not byte-identical) |
-| `<hash>.changes.md` | a source | the LAST change of a URL page: the time, the title before and after, and a unified diff of the readable body | **record** — the old bytes are gone, so it cannot be rebuilt |
-| `<hash>.log` | a source | everything done to it | **record** — history |
-| `clusters/<ab>/<cd>/<id>.meta` | a cluster | its membership and signature | **cache** — re-derivable from the claims |
+| `<hash>.capture.md` | a source whose bytes are not readable (a PDF, an EPUB) or a wiki page representation | the content as readable Markdown | **cache**: re-derivable (`capture`) |
+| `<hash>.meta` | a source | what the source **is** (kind, language, URL, identity), its title, **the date it declares for itself and the layer that found it**, **the arrival (`imported_at`)**, **a detected listing's article cards and pager (`listing_items`, `listing_next`)**, **the last time its readable content materially changed**, **human tags**, **auto tags** and when they were derived, the reader's **favorite** and **read-later** marks, the state of capture/outline/distill and the part records | **record**: the file IS the source of truth |
+| `<hash>.outline` | a source | the node tree with references into the readable text, and two hashes per node: the exact text and a whitespace-normalized one (the rebuild tolerance) | **cache**: re-derivable (`rebuild-trees`) |
+| `<hash>.summary.md` | a source | its **overview**, written from the claims after a complete distill | **cache**: regenerated from the claims (a model writes it, so not byte-identical) |
+| `<hash>.changes.md` | a source | the LAST change of a URL page: the time, the title before and after, and a unified diff of the readable body | **record**: the old bytes are gone, so it cannot be rebuilt |
+| `<hash>.log` | a source | everything done to it | **record**: history |
+| `clusters/<ab>/<cd>/<id>.meta` | a cluster | its membership and signature | **cache**: re-derivable from the claims |
 
-**The sidecar rule** — five sentences:
+**The sidecar rule** in five sentences:
 
 1. **Place and name.** `<parent>/<name><suffix>`; for a source the name is its hash, for a cluster
    its ULID.
@@ -80,13 +80,13 @@ file — to fall back. It is a **record**: version it with the vault.
 3. **Never an object, never a document.** The object scan skips them; the atom scan skips `.meta`.
 4. **One suffix, one meaning**, as a constant in one place (`entities/sidecar.go`).
 5. **The primary artifact stays primary.** A sidecar never carries content that cannot be derived
-   elsewhere — except for the *records*, where the file is deliberately the authority.
+   elsewhere, except for the *records*, where the file is the authority.
 
 The **one sidecar exception** is the favicon store (`.thought-keeper/favicons/`): two sources of one
 host share an icon, so it belongs to no single source.
 
-The rendering is named after the step that writes it, and that name is doing real work:
-`<hash>.capture.md` can never be mistaken for an object, while a plain `<hash>.md` could be — a
+The rendering is named after the step that writes it:
+`<hash>.capture.md` can never be mistaken for an object, while a plain `<hash>.md` could be: a
 Markdown source, a URL snapshot and a PDF's rendering are all Markdown.
 
 In a git vault the derived sidecars are excluded. `vaultgit` appends exactly these rules when
@@ -101,7 +101,7 @@ clusters/**/*.meta
 ```
 
 What stays in the history is the object, the wiki pages, the atoms, the vocabulary and the vault's
-own config — the knowledge. `.meta` and `.log` are records but are excluded anyway: they change on every run and are
+own config, which is the knowledge. `.meta` and `.log` are records but are excluded anyway: they change on every run and are
 rebuilt from the vault. `.changes.md` is excluded for the same reason: the snapshot itself is
 committed, so its own git diff is the canonical record, and a committed copy would churn on every
 change. `vault.git.enabled` and
@@ -143,12 +143,12 @@ Body: +12 -3 lines.
 ````
 ```
 
-It is written while BOTH bodies are in hand — the refresher already reads the old snapshot to decide
-whether the page changed enough to be derived again — so it costs no extra I/O and keeps no second
+It is written while BOTH bodies are in hand (the refresher already reads the old snapshot to decide
+whether the page changed enough to be derived again), so it costs no extra I/O and keeps no second
 copy of the page, and it is written only for an **event**: at least
 `max(capture.change_min_words, ⌈stored words × capture.change_min_percent / 100⌉)` word positions
 differ (a replaced word counts once) with an average length above `capture.change_min_word_length`
-(defaults 40 / 1 / 5), or the human refreshed the page. A first read is an arrival, not a change — and
+(defaults 40 / 1 / 5), or the human refreshed the page. A first read is an arrival, not a change, and
 so is the **provisional** feed copy replaced by its page on the source's first fetch: the bytes move
 (the outline is built from the page), but the reader never had the copy as this source's text, so
 there is no "before" to show and no record to write. Once the copy has survived a check it is the
@@ -157,19 +157,19 @@ unchanged check never touches the file; and a **ticked counter or a typo is not 
 snapshot is kept (it is the baseline the outline and the claims describe), the drift accumulates
 against it, and the source log names the measurement and the threshold it missed. A **title-only**
 difference writes no record: the title is a **correction** (see §4), and the file always remains the
-last event's record — its `Title:` line appears only when the event itself coincided with a retitle,
+last event's record; its `Title:` line appears only when the event itself coincided with a retitle,
 and the `Words:` line names the measurement that made it one. The diff is
 line based (a reflow of an event therefore shows), capped at 2000 lines / 256 KiB with a
 closing note, and the record is a **record**: the bytes it compares are gone once the new snapshot is
 written, so it cannot be rebuilt. It is served by
 `GET /api/v1/sources/{hash}/raw?which=.changes.md` and rendered in the **Changes** tab as a parsed
-change report — the raw file stays behind a disclosure — and it goes away with the source.
+change report (the raw file stays behind a disclosure), and it goes away with the source.
 
 The invariant behind it: **`content_hash` in `<hash>.meta` fingerprints the title and body a snapshot
 was WRITTEN with**, and it is written only when the bytes are written. It no longer decides an event:
 a check whose content hash differs reads the stored body to tell a retitle (the body is identical) from
 real drift. A check that does not replace the snapshot must not
-write the fetched hash either — the next check would believe the drift was already stored, and the
+write the fetched hash either: the next check would believe the drift was already stored, and the
 accumulated difference would be lost. A retitle leaves the field as it was: the stored bytes carry the
 corrected title, but the hash still describes the capture, which is why the check compares the title
 against the record as well. The snapshot's own `fetched_at` therefore names when those bytes
@@ -181,20 +181,20 @@ then to the earliest recorded step date, and the result is written back once.
 
 ## 4. Sources
 
-- **A source is exactly one file — never a folder.** Intake takes single `.md`, `.pdf`, `.txt` or
+- **A source is exactly one file, never a folder.** Intake takes single `.md`, `.pdf`, `.txt` or
   `.epub` files (or one URL). A directory path is rejected with `unsupported_source`.
-- **The date is the source's own, never the arrival.** `published_at` is what the source declares
-  about itself — a feed item's `pubDate`, a page's metadata (JSON-LD, `article:published_time`), a
-  `<time datetime>`, a full date under the title, or a wiki page's last edit — and `published_from`
+- **Source date and arrival:** `published_at` is what the source declares
+  about itself (a feed item's `pubDate`, a page's metadata such as JSON-LD or `article:published_time`, a
+  `<time datetime>`, a full date under the title, or a wiki page's last edit), and `published_from`
   names the layer (`feed`, `meta`, `time`, `text`, `wiki`). It is a record, so a reindex restores it
   instead of re-reading a page that may have dropped it; a reading that finds no date leaves a known
   one alone. `imported_at` stays what it was: when the vault received the source.
 - **The title and the original name are two different things.** The title is the document's;
   `original_name` is what the source came in under (a dropped file's name, or the URL). An empty
   `original_name` stays empty.
-- **The title belongs to the document — the model names it.** Only if unavailable does it fall back
+- **The model names the title; it belongs to the document.** Only if unavailable does it fall back
   to a declared title, the first heading, or the file name. The decision is logged.
-- **A URL page's title is a correction, and the record is its home.** When a check finds a title the
+- **A URL page's title correction is recorded in `<hash>.meta`.** When a check finds a title the
   site declares that differs from the source's and the readable text did not move, the title is
   applied with `SetTitle` (the `<hash>.meta` record plus its index mirror) and pulled into the
   snapshot's `title:` frontmatter, and every outline `TextStart`/`TextEnd` shifts by the frontmatter's
@@ -202,41 +202,41 @@ then to the earliest recorded step date, and the result is written back once.
   record, no cluster pass and no model call. An empty title never corrects (the URL fallback is not a
   rename), and a bookmark, sitemap, feed or listing is never retitled
   (`docs/adr/0012-the-title-is-a-correction-not-an-event.md`).
-- **Three classes of URL — one collection.**
+- **Three classes of URL in one collection:**
   - A URL whose page yields enough text becomes an indexed **document**.
   - One that does not (a video, a JS app) becomes a **bookmark**: metadata only, never distilled.
     Its record carries `outline`/`distill` as `skipped · bookmark`, which is what keeps it out of the
-    pipeline barrier. `add --bookmark` forces this class, and re-adding the same URL keeps it — only
+    pipeline barrier. `add --bookmark` forces this class, and re-adding the same URL keeps it; only
     an explicit `refetch` may turn a collected link into a page.
-  - One that answers with a **wall** — a login (`401`/`403`, a sign-in redirect, a password form **on
-    a page without substantial article text**), a paywall (a teaser), a consent gate — becomes
+  - One that answers with a **wall** (a login such as `401`/`403`, a sign-in redirect or a password form **on
+    a page without substantial article text**, a paywall teaser, or a consent gate) becomes
     **blocked**: a snapshot that says what happened (`wall: login_required|paywalled|consent_required`),
     a red capture light with the reason, and outline/distill recorded `skipped`. A login form in the
     header of a readable article is navigation, not a wall. A wall is never content. A source that was
     readable once **keeps its snapshot** when a later fetch is walled or yields no readable text. The
     wall describes the last fetch (a fact of the index metadata, re-derived by the next refresh), not
     the source's identity.
-- **A sitemap, a feed and a listing are PARENTS, not pages.** Their snapshot is the list they declared
+- **Sitemaps, feeds and listings are PARENTS, not pages.** Their snapshot is the list they declared
   (`sitemap: true` / `rss: true` / `listing: true`); their children are ordinary URL sources with
   `origin: sitemap|rss|listing` and `parent_hash`. A sitemap is a complete list (a refresh reconciles
   it 1:1 and deletes what left); a feed and a listing are windows on the newest items (a refresh only
-  adds — a page that left them stays until the owner is deleted).
-- **A listing's snapshot is rendered, never extracted.** Readability throws a card grid away (a blog
+  adds, and a page that left them stays until the owner is deleted).
+- **Listing snapshots are rendered, not extracted.** Readability throws a card grid away (a blog
   index can come back as 200 characters and no links), so the listing's body is written from the
   cards: frontmatter `listing: true`, then one `- [title](url) — date` line per article. The article
   title comes from the card's own label (aria-label), then its heading, then the text with a leading
   date removed; the page's title replaces it after its own capture. The snapshot is rewritten after
   every page of the INITIAL walk, and a refresh merges page 1 into the articles the listing already
-  declared — the archive is never lost to a check.
+  declared, so the archive is never lost to a check.
 - **A feed may carry the post itself.** When an item has usable content (`content:encoded`, Atom
   `content`, or a description long enough), that copy becomes the page's **provisional** snapshot:
-  frontmatter `from_feed: true`, `feed`, `feed_hash`, `captured_at` (no `fetched_at`/`http_status` —
-  the page was not fetched yet), `text_chars` in the source's meta is the copy's readable length, and
+  frontmatter `from_feed: true`, `feed`, `feed_hash`, `captured_at` (no `fetched_at`/`http_status`,
+  because the page was not fetched yet), `text_chars` in the source's meta is the copy's readable length, and
   the source's record carries `from_feed`/`feed_hash` (identity, so a reindex keeps it). The page is
   queued immediately; a readable page that carries at least as much text replaces the copy and clears
   the marker (a changed text resets the derivation), a page that is walled, fails or carries less
   text leaves the copy. The same rule applies on the weekly pass.
-- **Ownership can be released.** A URL the human adds by hand wins over the page/sitemap/feed/listing
+- **Ownership can be released.** A URL the human adds by hand takes precedence over the page/sitemap/feed/listing
   that claimed it first: the record's `origin`, `wiki_page` and `parent_hash` are cleared, the source
   stays as it is, and the owner's next reconciliation no longer touches it.
 - **The human may attach the page.** `POST /api/v1/sources/{hash}/attach` (or
@@ -244,12 +244,12 @@ then to the earliest recorded step date, and the result is written back once.
   into a URL source's snapshot at the same address (readability, poppler/OCR, or the text as it is)
   and re-arms outline/distill. It works for a **blocked** URL and for a **bookmark** (a page that only
   renders in a browser, a video, an app). A feed or a sitemap is refused: its snapshot is a list, not
-  a page — and so is an `.epub`: a book is a source of its own, not a snapshot of one page. The
+  a page, and so is an `.epub`: a book is a source of its own, not a snapshot of one page. The
   snapshot's frontmatter carries `attached: true`,
   `attached_from`, `attached_sha256` and `attached_at` instead of `fetched_at`/`http_status`; the
   source's record carries `attached` (identity, so a reindex keeps it), and its metadata carries
   `attached`/`attached_from`/`attached_hash`. **The automatic refresh never fetches an attached
-  source** — a login page is not a correction of the article. The original file is not stored: like a
+  source**, because a login page is not a correction of the article. The original file is not stored: like a
   fetched page, the vault keeps the readable snapshot, and the receipt names the file it came from.
 - **An attachment is replaced or retried explicitly.** `POST /sources/{hash}/attach` with a new file
   replaces the snapshot (and resets the old derivation). `POST /sources/{hash}/refetch` fetches the
@@ -257,18 +257,18 @@ then to the earliest recorded step date, and the result is written back once.
   record/index/identity (a changed text also resets the derivation); a wall, a dead host or an empty
   page keeps the attached bytes and marker exactly as they are. `Reset` remains derivation-only and
   never replaces an attachment. The same call re-reads a **bookmark**: a page that is readable now
-  (often because the browser rendered it) replaces the collected link — the `bookmark` marker goes
+  (often because the browser rendered it) replaces the collected link: the `bookmark` marker goes
   from the record, the index column and the snapshot, and the derivation is reset so the page is
   outlined and distilled; a page that stays thin leaves the link untouched.
-- **A rendered page says so.** When the optional Lightpanda engine supplied the DOM the text was read
+- **Rendered pages carry a marker.** When the optional Lightpanda engine supplied the DOM the text was read
   from, the snapshot's frontmatter carries `rendered: lightpanda` (a bookmark's snapshot too) and the
-  record's `rendered` key names the same engine. A plain read writes neither: the provenance of a
-  snapshot is a fact, not a default.
+  record's `rendered` key names the same engine. A plain read writes neither; the provenance of a
+  snapshot is a recorded fact.
 - **A changed page is a changed source.** A refresh that writes DIFFERENT text reports the source for
   a derivation rebuild; the app resets tree/claims/steps under the exclusive gate (capture survives)
   and derives the new bytes again. The source log records why the derivation was rebuilt. The same
   applies when a feed copy is replaced by its page or a wall clears. The source's record keeps the
-  **change time** (`changed_at`) — the last moment the readable content actually differed, not the
+  **change time** (`changed_at`): the last moment the readable content actually differed, not the
   last check. It survives a reindex, and it is what the Sources list orders by and the "updated"
   filter selects. A fetch that answers the same page does not touch it, and neither does a
   provisional feed copy replaced by its page: that fetch completes the arrival, so the arrival stays
@@ -283,7 +283,7 @@ then to the earliest recorded step date, and the result is written back once.
   a kind that has to be extracted. It is what **outline** reads.
 - **Kinds:** `.md`, `.pdf`, `.txt`, `.epub`; URL snapshots are `.md` with frontmatter. An EPUB is
   the one container we open, and only as a book: `.zip` and `.tar` are refused.
-- **Sources are never modified.** A correction is a new file → a new hash. The deliberate
+- **Sources are never modified.** A correction is a new file → a new hash. The two
   exceptions are a URL snapshot (refreshed in place, or given the page the human attached) and a
   wiki page's representation (stable `WikiHash`, written through on every edit).
 - **A source may exist without an object**: a wiki page's link whose fetch has not answered yet.
@@ -321,7 +321,7 @@ code: `cache_key[0]`.
 | `topic` | agent | The FLAT subject of this one claim |
 | `type` | agent | `fact` \| `definition` \| `claim` \| `example` \| `counterpoint` \| `quote` |
 | `status` | agent | `active` \| `superseded` \| `disputed` |
-| `sources` | service | `{hash, node, ocr}` — the source node(s) this claim came from |
+| `sources` | service | `{hash, node, ocr}`: the source node(s) this claim came from |
 | `created` / `updated` | service | Server clock |
 
 ### Rules
@@ -336,8 +336,8 @@ code: `cache_key[0]`.
   derivable without any source. `chapter-11`, `book-structure` and `rust-book` are not topics.
 - **A write that cannot be recorded leaves nothing behind.** The FILE is written first and the index
   row second; if the row fails, the file is removed.
-- **A copy is not a claim.** Claims with the same topic, statement, provenance, body, type and
-  status are indistinguishable; `POST /api/v1/atoms/collapse` keeps one. A copy a cluster owns wins.
+- **Duplicates are copies, not separate claims.** Claims with the same topic, statement, provenance, body, type and
+  status are indistinguishable; `POST /api/v1/atoms/collapse` keeps one. A cluster-owned copy wins.
   The check reads the **index** (that identity is indexed; `StreamClaimIdentities`); only the hashes
   that actually collided are loaded as files, because a collapse has to trash them. Walking the atom
   files to ask "are there duplicates?" decoded the whole vault for a 200-byte answer.
@@ -383,7 +383,7 @@ updated: 2026-10-22T09:12:00Z
 Channels connect goroutines.
 ```
 
-- **The page is the truth.** Its body, title and tags are the human's; the source representation is
+- **The page file is the source of truth.** Its body, title and tags are the human's; the source representation is
   derived from it and may be rewritten in place.
 - **The source keeps a stable address.** `entities.WikiHash(id)` is the source hash, the way
   `URLHash(url)` is a URL's. An edit writes the new bytes through that address, clears the old
@@ -391,17 +391,17 @@ Channels connect goroutines.
   source is never filed beside it.
 - **Tags live in frontmatter**, not in prose. They are normalized like topic names; the Wiki lens
   shows them as a tag cloud (tag + page count) and lets a reader filter the page list.
-- **The app TAGS a page, the human may too — and the two are kept apart.** A save queues a `tag` run
+- **Auto tags and human tags are kept apart.** A save queues a `tag` run
   (its own op and worker, never on the request path): the model reads the page's title and prose and
   writes 3–6 coarse tags into `auto_tags`. `tags` stays the human's, so a tagging run never
-  overwrites what the reader wrote, deleting a derived tag sticks (the next run replaces exactly
+  overwrites what the reader wrote; deleting a derived tag sticks (the next run replaces exactly
   that key), and a save keeps both. Both kinds are shown, counted in the cloud and usable as a
-  filter — the derived ones are marked. A tag is a SHELF (above a claim's topic), so the prompt asks
+  filter; the derived ones are marked. A tag is a SHELF (above a claim's topic), so the prompt asks
   for coarse names and offers the tags already in use for reuse.
 - **References use the ID and a prefix:** `[[wiki:<id>]]` opens a page; `[[source:<hash>]]` opens a
   source. Both accept the ordinary `|alias` form. The detail views show the full ID with a copy
   button.
-- **URLs in a page are sources — and a save never fetches or deletes them.** `core/markdown.URLs`
+- **URLs in a page are sources, and a save never fetches or deletes them.** `core/markdown.URLs`
   extracts http(s) links from authored prose (code fences and inline code are ignored). Saving a page
   writes the page and its source representation and **returns**: the new links are handed to the
   app's URL queue, which fetches them in the background, and a background `PruneWikiLinks` pass
@@ -412,12 +412,11 @@ Channels connect goroutines.
 - **A link is a source before it has bytes.** A new link is *claimed* immediately (`QueueURLs`): a
   row and a `<hash>.meta` at the URL's stable address, `origin: wiki`, a pending capture light, and
   outline and distill recorded `skipped` ("not fetched yet") so nothing downstream waits for text
-  that is not there. The fetch fills the SAME row (`FillURLSource`) — it never files a second source
-  — and re-arms the derivation. A fetch that fails leaves the row in place with a **red capture
+  that is not there. The fetch fills the SAME row (`FillURLSource`), never a second source, and
+  re-arms the derivation. A fetch that fails leaves the row in place with a **red capture
   light and the reason** in the step record, the source's `meta` and its log: a dead link is part of
-  what the page claims, so it stays listed (and a source that already exists — failed included — is
-  only associated, never fetched again; the retry is `POST /api/v1/refresh-urls`).
-- **Removal is tracked, not guessed.** After every save a BACKGROUND pass (`PruneWikiLinks`, behind
+  what the page claims, so it stays listed (and a source that already exists, failed included, is only associated and never fetched again; the retry is `POST /api/v1/refresh-urls`).
+- **Removal is tracked explicitly.** After every save a BACKGROUND pass (`PruneWikiLinks`, behind
   the exclusive gate) compares the link sources the page owns with what the page declares, and deletes
   one only when it was created by a wiki page (`origin: wiki` in the source record) and no other page
   still lists it. The pass re-reads the page instead of trusting a diff: a link re-added before it
@@ -425,17 +424,17 @@ Channels connect goroutines.
   one. A URL collected independently is left alone. The wiki page source itself is re-derived;
   existing URL sources are not re-interpreted. The snapshot-stable keys (`language`, `origin`,
   `wiki_page`, `parent_hash`, `sitemap`, `rss`, `listing`, favicon references, `content_hash`,
-  `attached`) survive every meta write — a snapshot rebuild must never un-own a link or turn a
+  `attached`) survive every meta write: a snapshot rebuild must never un-own a link or turn a
   human's attached article back into a page the next refresh may overwrite. They are carried forward
   by the writer (the
   snapshot JSON is merged into the row's meta, never rebuilt from scratch), and the consistency job
   restores them from the record when a row written before that rule lost them.
-- **A sitemap is a source that owns the pages it declares.** When a fetched URL parses as a
+- **A sitemap owns the pages it declares.** When a fetched URL parses as a
   `<urlset>` (or a `<sitemapindex>`), its snapshot is a readable page list and the source is marked
   `sitemap: true`. New URLs become ordinary source rows claimed with `origin: sitemap` and
   `parent_hash: <sitemap hash>`, then fetch in the background. A child sitemap expands the same way;
   ownership forms a tree.
-- **A listing is a page that owns the articles it declares.** A blog index or a newsletter archive is
+- **A listing owns the articles it declares.** A blog index or a newsletter archive is
   recognised by its repeated article-shaped cards, but only the READER turns it into an owner: the
   page is stored as a normal source, the answer carries how many cards were found, and the detected
   cards and pager are written to `<hash>.meta` (`listing_items`, `listing_next`). The second add with
@@ -456,7 +455,7 @@ Channels connect goroutines.
 - **A list DECLARES more than it OWNS.** A URL another owner brought in first stays with that owner,
   so a listing that lists 24 articles may own 15. Both numbers are kept apart: the snapshot is the
   declaration, `parent_hash` is the ownership. The single-source read reports `declared` next to
-  `children`, and the rail shows `24 declared · 15 here · 9 elsewhere` — the difference is ownership,
+  `children`, and the rail shows `24 declared · 15 here · 9 elsewhere`; the difference is ownership,
   not a missing article. Deleting the other owner moves those 9 here.
 - **Wiki pages are a lens, not a cluster.** The sidebar has **Wiki** below **Claims**. Clusters stay
   titleless and are never listed.
@@ -482,12 +481,12 @@ The association layer. A cluster is **titleless by design** and is **never a des
 | `signature` | service | stable hash of the sorted member ids/claims |
 | `created` / `updated` | service | server clock |
 
-- **A cluster is a group of claims, not a document.** No page body, no title, no kind, no tags, no
+- **A cluster is a group of claims without a document.** No page body, no title, no kind, no tags, no
   `.dirty` marker, no successor chain. The shard is the tail of the ULID, exactly as for atoms.
-- **It is a CACHE.** The claims are the truth and the graph over them is deterministic, so a reindex
+- **The cluster directory is a cache.** The claims are the source of truth and the graph over them is deterministic, so a reindex
   or a new pass can rebuild the whole directory from the claims. `reindex` reads the records (the
   cheap source for membership) and rewrites them when a member vanished.
-- **Membership is queried, not navigated.** `cluster_atoms` is the child table; `SaveCluster` is
+- **Membership is queried directly.** `cluster_atoms` is the child table; `SaveCluster` is
   authoritative for it (replace-shape). The Claims detail view reads a claim's cluster peers; there
   is no cluster list, no cluster page and no sidebar entry.
 - **Split and merge are membership changes.** A structural change is a new membership set; a record
@@ -502,51 +501,51 @@ The derivation itself (prune, attach, graph, split, overlap, write) is described
 `vocabulary/topics.md`, `vocabulary/wiki-tags.md` and `vocabulary/source-tags.md` hold three
 namespaces:
 
-- **topics** — the canonical names of claim topics, the **shelf** (the bounded target vocabulary the
+- **topics**: the canonical names of claim topics, the **shelf** (the bounded target vocabulary the
   long tail is filed onto), the aliases they absorbed, and the **broad tokens** learned from this
   vault (used only by the near-duplicate detector).
-- **wiki-tags** — the canonical names of page tags, and their aliases.
-- **source-tags** — the canonical names of the labels on sources (the human's and the agent's auto
+- **wiki-tags**: the canonical names of page tags, and their aliases.
+- **source-tags**: the canonical names of the labels on sources (the human's and the agent's auto
   tags), and their aliases. It is kept apart from `wiki-tags`: a page and a source are filed
   differently, even when the words overlap.
 
-They are records, not caches: a reindex reads them, and they belong in a versioned vault. A source's
+They are records rather than caches: a reindex reads them, and they belong in a versioned vault. A source's
 human tags live in its `<hash>.meta` record (and are mirrored into the index); the agent's **auto
 tags** live there too, with the time they were derived. A curation that merges two labels rewrites
 the records, never a claim or a page. Auto tags are derived from the claims: a full reset clears them
 (and their timestamp), a complete distill writes new ones, and a reindex restores them from the
-record — it never triggers a model call per source.
+record; it never triggers a model call per source.
 `POST /api/v1/vocabulary/curate` merges names, `POST /api/v1/vocabulary/coarsen` files the long tail
-onto the shelf, `POST /api/v1/vocabulary/retopic` re-derives claim topics, and all three are renames
-— no claim text is rewritten and no cluster moves. The file carries `target:` (the CEILING the shelf was
-built for — the share band decides how many names are really usable, so the shelf may be smaller),
+onto the shelf, `POST /api/v1/vocabulary/retopic` re-derives claim topics, and all three are renames;
+no claim text is rewritten and no cluster moves. The file carries `target:` (the CEILING the shelf was
+built for: the share band decides how many names are really usable, so the shelf may be smaller),
 `settle:` (the version of the assignment rule the coarsening judged under, so a rule
 change can re-open the names an older one closed) and `shelf_built:` (the version of the rule the shelf
 was built under; a shelf from an older rule is rebuilt once, and the verdicts about its names are
 dropped with it) and a `# Shelf` section next to `# Canonical`,
 `# Decided`, `# Relabelled` and `# Absorbed`.
 
-`# Decided` is the memory of every name the model has a verdict about: merged, deliberately kept, or
+`# Decided` records every name the model has a verdict about: merged, kept, or
 passed over by a coarsening that could not file it onto the shelf. A judged name is never a question
-again in BULK — which is what makes the tail finite, and what makes `remaining` in the report a count of
-WORK instead of a count of names nobody will ever ask about twice. `# Relabelled` is the same memory one
+again in BULK, which is what makes the tail finite and what makes `remaining` in the report a count of
+WORK instead of a count of names nobody will ever ask about twice. `# Relabelled` is the same record one
 level down: the names whose CLAIMS were re-derived against the shelf one batch at a time. A name that
-keeps its claims after that is the subject itself — a remainder the report shows, never a queue.
+keeps its claims after that is the subject itself, a remainder the report shows and never queues.
 
 The **shelf of the topics namespace is written by the app itself** when a vault predates it: the
 reconcile tick reads the report, and a catalog that runs past the target gets a shelf of its most used
-names, ordered by uses — the index answers alphabetically, and a build that sliced that order was the
-defect that left a measured vault with a shelf of `10000-hour-rule … animal-feed-composition` — no
+names, ordered by uses. The index answers alphabetically, and a build that sliced that order was the
+defect that left a measured vault with a shelf of `10000-hour-rule … animal-feed-composition`. No
 model, no gate, and not one claim rewritten. That is the record the derivation reads, so
 new claims are filed onto the bounded vocabulary from then on. The tag namespaces have no such build:
 their write path reads `Canonical`, so their shelf is written by the coarsening, which rewrites
 `Canonical` with it.
 
-The **coarsening continues by itself**: the same reconcile tick asks for the next pass while a
+The **coarsening continues automatically**: the same reconcile tick asks for the next pass while a
 namespace still has names outside the shelf, so the file is written batch after batch across many
 passes instead of in one press a reader has to make again and again. When its interval is due the
-tick **re-fits** the shelf from the corpus — a name that earned its mass takes a slot, a slot nobody
-uses gives its up — so `# Shelf` follows the content instead of freezing on the day it was built. The
+tick **re-fits** the shelf from the corpus: a name that earned its mass takes a slot, and a slot nobody
+uses is released, so `# Shelf` follows the content instead of freezing on the day it was built. The
 refit runs before the filing passes of a look and does not wait for the tail to be settled: a shelf
 built under a wrong rule leaves a tail that can never settle.
 A topic is judged by its **share** of all claims, not by its count: above `vocabulary.shelf.max_share` it
@@ -590,10 +589,10 @@ Caching is safe only when the key covers every input.
 | `created` / `updated` | service | server clock |
 
 - **The answer body is ordinary Markdown.** The model's `[[claim:…]]` / `[[source:…]]` form is
-  normalised to real links when the record is written (and repaired by `Normalize`).
-- **A scoped ask is a record of its boundary.** `source` is written from the run's scope; opening
+  normalized to real links when the record is written (and repaired by `Normalize`).
+- **A scoped ask is a record of its scope.** `source` is written from the run's scope; opening
   the answer shows the reference again, and asking it again uses the same source.
-- **Title derivation is metadata, not an edit.** The title is generated from the answer when the
+- **Title derivation is metadata.** The title is generated from the answer when the
   query succeeds, or once when an older untitled answer is opened. Its rewrite preserves `updated`;
   a failed title call leaves the answer usable and the UI shows the question until a later open
   retries. A deleted record is never recreated by a late title write.
@@ -604,8 +603,8 @@ Caching is safe only when the key covers every input.
 
 ## 10. Command records
 
-The assistant is a command line, not a chat: one utterance in, one GUI state out. Every command it
-reads is written to `commands/<ulid>.md` — a RECORD of the request, the criteria it was understood
+The assistant is a command line: one utterance in, one GUI state out. Every command it
+reads is written to `commands/<ulid>.md`: a RECORD of the request, the criteria it was understood
 as, and the set it produced.
 
 ```markdown
@@ -664,7 +663,7 @@ items:
 | `text` | human | the utterance, verbatim |
 | `lens` | service | which lens the answer belongs to (`sources`, `claims`, `wiki`, `status`, `attention`, `ask`) |
 | `criteria` | service | the interpretation: what the banner shows and what "run again" re-resolves |
-| `items` | service | the MATERIALIZED set, in the command's order — never a copy of the rows |
+| `items` | service | the MATERIALIZED set, in the command's order; never a copy of the rows |
 | `total` / `vault` / `scanned` | service | how many matched, how many the filter alone matched, how many rows the resolution read. A MAPPED set leaves `vault`/`scanned` at 0: it is a join over names and claims, not a scan of the vault |
 | `url` | service | the address the GUI follows; built from the record, never from the model |
 | `resolution` | service | `filter` (exact, deterministic), `mapped` (the request's words were resolved onto the vault's names and mentions) or `ask` (a prose question, delegated) |
@@ -674,36 +673,36 @@ items:
 | `criteria.window_timezone` | human | the IANA zone that decided the calendar |
 | `criteria.terms` | service | the vocabulary bridge: the request's own words plus the model's expansion |
 | `criteria.source` / `criteria.atom` | human | an explicit reference: the source or claim the reader pointed at (or pasted) |
-| `notes` | service | honest footnotes — a criterion read differently, a reference that does not exist, a cut set |
+| `notes` | service | footnotes: a criterion read differently, a reference that does not exist, a cut set |
 | `mapped` | service | the names and mentions the request was matched to, each with `count` (how often the vault uses it) and `found` (how many items of THIS set it produced). `kind` is `tag`, `topic` or `text`; only names that produced items are kept |
 | `generated` | service | `llm` (a model read it) or `rules` (the deterministic parser did) |
 | `took_ms` | service | the end-to-end time of the run, in milliseconds |
 
-- **The set is materialized, not re-derived.** A source that arrived after the command ran is not
+- **The set is materialized.** A source that arrived after the command ran is not
   in it; a source deleted since simply fails to resolve, and the list says "1 no longer present".
-  That is what keeps the answer stable while the vault moves on — and it is why the order is part
+  That is what keeps the answer stable while the vault moves on, and it is why the order is part
   of the record: a lexical ranking cannot be re-derived later.
 - **Free text never enters the address.** A command that searched (or filtered) by words hands out
   `#/sources?command=<id>`; a command that named facets hands out the facets beside the id, so the
   list still means something after the record is gone.
 - **The records expire.** `assistant.retention` (default `168h`) sends older commands to
   `.trash/commands/`; the pass runs on its own cadence (`assistant.prune_interval`, default `24h`)
-  and once right after start — a week-long window does not need a per-minute walk. An address that
-  outlives its record is answered honestly ("this command was pruned"), never as an unfiltered list.
+  and once right after start; a week-long window does not need a per-minute walk. An address that
+  outlives its record answers "this command was pruned", never an unfiltered list.
 - **`commands/` is git-ignored** (`vault.git.ignore_derived`): it is short-lived UI state, not
-  knowledge. The file stays in the vault — a restart does not lose the history — but it is not
+  knowledge. The file stays in the vault (a restart does not lose the history), but it is not
   versioned.
 - **No index table.** Like `asks/`, the directory is read directly: the history is small by design.
   `reindex` does not touch it.
 
 ## 11. Reader marks, interests and automations
 
-The reader's own state is deliberately small: two marks on a source, one mark on a page, one unread
+The reader's own state is small: two marks on a source, one mark on a page, one unread
 flag per answer, one file per standing rule. None of it is a tag, a topic or a claim.
 
 ### The marks
 
-The source's `<hash>.meta` record carries them (the file is the truth; the index mirrors them for
+The source's `<hash>.meta` record carries them (the file is the source of truth; the index mirrors them for
 the windowed list):
 
 | key | meaning |
@@ -712,7 +711,7 @@ the windowed list):
 | `read_later_at` | when the source entered the read-later queue |
 | `read_later_done_at` | when it left the queue (0 = still open) |
 | `read_later_manual` | the reader put it there by hand. "Not this interest" never removes a manual entry |
-| `read_later_via` | the interest slugs that queued it — the queue row's explanation and the interest filter's key |
+| `read_later_via` | the interest slugs that queued it: the queue row's explanation and the interest filter's key |
 
 A wiki page's star is the `favorite_at` key in its frontmatter. Reindex reads both back; nothing
 about the marks is derived.
@@ -741,7 +740,7 @@ updated: 2026-10-31T10:12:00Z
 ---
 ```
 
-- **The file is the truth.** A rule is a decision (which words mean "this is mine", what to leave
+- **The file is the source of truth.** A rule is a decision (which words mean "this is mine", what to leave
   out, whether it is paused, which sources were rejected), and no index can rebuild it.
 - **The slug is the identity.** It is derived from the name once and never moves, so a rename does
   not orphan the queue entries whose `read_later_via` names it.
@@ -750,7 +749,7 @@ updated: 2026-10-31T10:12:00Z
 - **`exclude` vetoes.** A term that names something the reader does not mean ("corrosion" for Rust)
   makes the source a non-match, however many right words it has.
 - **`kinds` narrows** the rule to source kinds; empty means every kind. Sitemap/feed containers are
-  never matched themselves — their pages are.
+  never matched themselves; their pages are.
 - **`rejected` is the per-source correction.** It lives with the rule because it is a judgement about
   the pair; deleting the rule deletes it.
 - **Nothing is written into the source.** A match is not a tag: the queue entry names the slug, and

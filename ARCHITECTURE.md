@@ -3,8 +3,8 @@
 A local knowledge base that follows the **LLM-Wiki pattern**, extended with an **atom layer**:
 immutable **raw sources** (Markdown, PDF, TXT, EPUB, URL) are distilled by an agent into **atoms**
 (one claim per note, the Zettelkasten), the human authors **wiki pages**, and the claims are grouped
-into **titleless clusters** (the association layer). Retrieval is **vectorless** — hierarchical
-trees, the association layer and reasoning, not embeddings.
+into **titleless clusters** (the association layer). Retrieval is **vectorless**: hierarchical
+trees, the association layer and reasoning, without embeddings.
 
 > Architectural frame. The model is `../scriber` (single Go service, Clean Architecture, sqlc +
 > goose + SQLite, one binary) and `../syncraft` (Chi router, layer/naming rules, quality gates).
@@ -27,46 +27,46 @@ trees, the association layer and reasoning, not embeddings.
   Zettelkasten, **source of truth** for knowledge); `clusters/` is the **derived cache** of
   titleless associations over the claims. A cluster can be rebuilt from its claims; a claim cannot
   be rebuilt from a cluster or a page.
-- **A wiki page is user-authored.** It is the one prose artifact a human owns: Markdown, a title,
-  tags and a stable ULID under `wiki/`. Its source representation is derived and reprocessed from
-  capture on every edit. The app may add `auto_tags`, kept apart from the human's.
+- **Wiki pages are user-authored.** A wiki page is the one prose artifact a human writes: Markdown,
+  a title, tags and a stable ULID under `wiki/`. Its source representation is derived and reprocessed
+  from capture on every edit. The app may add `auto_tags`, kept apart from the human's.
 - **Provenance is a chain: source node → atom.** Every claim carries the source node it came from.
   A wrong fact is corrected at the atom.
-- **Distill once; associate incrementally.** Sources are read once; claims already exist and stay
-  current. Ask reasons over claims, not over raw chunks re-derived every time.
-- **Vectorless by design.** No embeddings, no vector database, no ANN index. Navigation is the
+- **Distill once, associate incrementally.** Sources are read once; claims already exist and stay
+  current. Ask reasons over claims rather than over raw chunks re-derived every time.
+- **Vectorless:** no embeddings, no vector database, no ANN index. Navigation uses the
   generated **indexes**, the **per-source trees**, the **association layer** and lexical
-  **full-text search** — with traceable citations.
+  **full-text search**, with traceable citations.
 - **Built to scale to thousands of sources.** Sources shard by hash prefix; claims carry a FLAT
   **topic** field; clusters are records (`clusters/<ab>/<cd>/<id>.meta`) with no title and no prose.
-  The agent navigates by reasoning over topics, trees, clusters and lexical search, never by scanning
+  The agent navigates by reasoning over topics, trees, clusters and lexical search instead of scanning
   one flat file.
-- **The agent owns atoms; the human owns sources and wiki pages.** Drop a source or write a page;
+- **Agent writes atoms; the human writes sources and wiki pages.** Drop a source or write a page;
   the agent distills it and the deterministic cluster step groups the claims. The cluster step has
   **no model**.
-- **Sources are immutable and content-addressed.** Named by SHA-256, sharded, deduplicated, never
-  overwritten. A correction is a new source. The deliberate exceptions are a URL snapshot and a
+- **Immutable, content-addressed sources.** Sources are named by SHA-256, sharded, deduplicated and
+  never overwritten. A correction is a new source. The exceptions are a URL snapshot and a
   wiki page representation, whose stable address survives a refresh/edit.
-- **Agentic where thinking is needed.** A watcher on `inbox/` triggers the pipeline; the first three
-  steps, queries, tagging and vocabulary calls run through the bounded tool loop. Step 4 is a graph,
-  not a prompt.
-- **Everything derived is rebuildable.** Trees, outlines, cluster records and the SQLite index are
+- **Agent steps where reasoning is needed.** A watcher on `inbox/` triggers the pipeline; the first
+  three steps, queries, tagging and vocabulary calls run through the bounded tool loop. Step 4 is a
+  deterministic graph, not a prompt.
+- **Derived data is rebuildable.** Trees, outlines, cluster records and the SQLite index are
   rebuildable from `sources/` + `wiki/` + `atoms/` + `clusters/`. The only exception is the
   append-only audit.
-- **Never invent, never discard.** A claim is never invented from a missing part; a failed step is
-  recorded; a scanned page with no text layer is flagged (OCR) rather than silently empty.
-- **Standard library first.** Core imports the standard library and its own core packages only —
+- **No invented or discarded records.** A claim is never invented from a missing part; a failed step
+  is recorded; a scanned page with no text layer is flagged (OCR) instead of being silently empty.
+- **Standard library first.** Core imports the standard library and its own core packages only:
   no YAML, no SQL, no HTTP, no OpenAI, no PDF, no OCR (see § 2.2 rule 5).
-- **External tools are ad-hoc, never daemons.** PDF text and OCR are one-shot subprocesses that
+- **External tools are invoked per call.** PDF text and OCR are one-shot subprocesses that
   read stdin and write stdout (`pdftotext`, `pdftocairo`, `tesseract`), invoked per call and gone
   when done. No sidecar, no long-running helper, no CGO.
 - **CGO-free end to end, one static binary.** SQLite (`modernc.org/sqlite`), the PDF/OCR path
-  (subprocesses) and the tray (`github.com/gogpu/systray` — pure-Go FFI and D-Bus) all avoid CGO, so
+  (subprocesses) and the tray (`github.com/gogpu/systray`, pure-Go FFI and D-Bus) all avoid CGO, so
   the whole application cross-compiles statically. External binaries are tools it *calls*, not
   libraries it *links*. **No exception:** a native-window shell that links a system WebView would be
-  CGO by nature, which is one reason there is none — the UI is the PWA. The binary stays CGO-free; `CGO_ENABLED=0` is therefore set explicitly in the Taskfile rather
+  CGO by nature, which is one reason there is none: the UI is the PWA. The binary stays CGO-free; `CGO_ENABLED=0` is therefore set explicitly in the Taskfile rather
   than inherited (a machine with a C compiler would otherwise silently link libc).
-- **A desktop application, not a server.** One user, loopback only, no service manager, no daemon
+- **Desktop application on loopback:** one user, no service manager, no daemon
   semantics. The embedded HTTP service is the PWA's backend (served from the same origin) and the
   CLI's endpoint; it is never exposed to the network. Secrets come from the environment.
 
@@ -106,7 +106,7 @@ trees, the association layer and reasoning, not embeddings.
 4. **One partial per entity.** *(from Scriber/Syncraft)*
 5. **Dependency direction:** `internal/infrastructure/**` → `internal/core/**`, and
    `internal/api/**` → `internal/core/**`. **Never the other way around.** `internal/core/**`
-   imports the standard library and its own core packages only — no `database/sql`, no
+   imports the standard library and its own core packages only: no `database/sql`, no
    `net/http`, no `modernc.org/sqlite`, no `gopkg.in/yaml.v3`, no `go-openai`, no PDF library, no
    `os/exec`. YAML frontmatter, PDF/OCR extraction and the OpenAI/HTTP clients all live in
    adapters. The *pure* Markdown semantics and the tree *shape* live in core.
@@ -117,14 +117,14 @@ trees, the association layer and reasoning, not embeddings.
    (`Sources`, `Wiki`, `Claims`, `URLs`, `Derivation`, …) with one receiver function per operation;
    every receiver function a caller holds is named by its own function type, declared directly above
    it (`type SourceLister func(…)`). A handler field is that type, so `nil` means "the feature is
-   not wired". `internal/api` declares no interface whose implementation is a use case — it keeps one
+   not wired". `internal/api` declares no interface whose implementation is a use case; it keeps one
    only for a value built outside `internal/core` (the app, an infrastructure adapter, a registry
    decorator).
-8. **Handlers and repositories stay dumb:** handlers parse, call one function of a use case, map the
-   result. Stores translate hashes/ids ↔ bytes; repositories translate arguments into SQL. No hashing
-   policy, no agent policy outside use cases.
-9. **Time is a port.** Use cases read the clock through an interface (`Clock`), never `time.Now()`.
-10. **Errors are types, not strings.** Sentinel errors in `internal/types/errors.go`, translated
+8. **Handlers and repositories contain no business logic:** handlers parse, call one function of a
+   use case, map the result. Stores translate hashes/ids ↔ bytes; repositories translate arguments
+   into SQL. No hashing policy, no agent policy outside use cases.
+9. **Time is a port:** use cases read the clock through an interface (`Clock`), never `time.Now()`.
+10. **Errors are typed:** sentinel errors in `internal/types/errors.go`, translated
     to HTTP once in `internal/api`.
 
 ### 2.3 Naming Conventions
@@ -264,7 +264,7 @@ layer, a scanned one-page `.pdf`, a `.epub`, a `.md`, a `.txt`) are acceptable.
 - **Write-once.** The agent and API never write into `sources/`. A correction is a *new* source →
   new hash → re-distill the affected topic. The vault is append-only at the source layer.
 - **Kinds:** `.md`, `.pdf`, `.txt`, `.epub`, and URL snapshots stored as `.md` with
-  `url`/`fetched_at` frontmatter. Unsupported extensions are rejected (`unsupported_source`) — and
+  `url`/`fetched_at` frontmatter. Unsupported extensions are rejected (`unsupported_source`), and
   so is a `.zip` or `.tar`: an EPUB is read as a book, not as an archive. A wiki page is stored
   as `.md` too; its source identity carries the `wiki:` original name and a stable `WikiHash`.
 - **Language is a source identity field.** The detected ISO 639-1/639-3 hint lives in `<hash>.meta`
@@ -290,7 +290,7 @@ layer, a scanned one-page `.pdf`, a `.epub`, a `.md`, a `.txt`) are acceptable.
 
 ### 4.3 Wiki pages (`wiki/`, user-authored, source-backed)
 
-- **The page is the truth.** `wiki/<ab>/<cd>/<id>.md` with `id`, `title`, `tags` (human), optional
+- **The page file is the source of truth.** `wiki/<ab>/<cd>/<id>.md` with `id`, `title`, `tags` (human), optional
   `auto_tags` (derived), `urls`, `source` and timestamps in frontmatter, plus the Markdown body. The
   source representation is derived.
 - **Saving reprocesses one source.** `WikiHash(id)` is the source address; an edit writes through
@@ -305,14 +305,14 @@ layer, a scanned one-page `.pdf`, a `.epub`, a `.md`, a `.txt`) are acceptable.
 
 ### 4.4 Clusters (`clusters/`, derived, titleless)
 
-- **A cluster is a group of claims, not a document.** The record is
+- **A cluster is a group of claims without a document of its own.** The record is
   `clusters/<ab>/<cd>/<id>.meta` with `id`, `atoms`, `signature`, `created`, `updated`. There is no
   page body, no title, no kind, no tags, no `.dirty` marker and no successor chain. The shard is the
   tail of the ULID, exactly as for atoms.
-- **It is a CACHE.** The claims are the truth and the graph over them is deterministic, so a reindex
+- **The cluster directory is a cache.** The claims are the source of truth and the graph over them is deterministic, so a reindex
   or a re-derivation can rebuild the whole directory from the claims. That is why `reindex` reads the
   records (they are the cheap source for membership) and writes them back when a member vanished.
-- **Membership is queried, not navigated.** `cluster_atoms` is the child table; `SaveCluster` is
+- **Membership is queried directly.** `cluster_atoms` is the child table; `SaveCluster` is
   authoritative for it (replace-shape). The Claims detail view reads a claim's cluster peers; there
   is no cluster list, no cluster page and no sidebar entry.
 - **Split and merge are membership changes.** A structural change is a new membership set; a record
@@ -331,13 +331,13 @@ structural consequences:
   VAULT-LEVEL step: it is considered over the whole vault and may only run while no document step
   runs.
 - **Capture writes, outline reads.** Step 1 extracts (poppler/OCR) and writes the readable rendering
-  next to the object (`sources/<ab>/<cd>/<hash>.capture.md`, one `<!--part …-->` marker per part — a
+  next to the object (`sources/<ab>/<cd>/<hash>.capture.md`, one `<!--part …-->` marker per part, a
   plain Markdown document, and only a kind that has to be extracted gets one); step 2 parses it
   (`tree.ParseRendering`) and extracts nothing. A rebuild therefore reproduces the parts the bytes
   produced.
 - **The order is one function** (`entities.StepSet.Ready`: a step needs every earlier step `ok` or
   `skipped`) **and one lock** (the document steps take a shared `RWMutex`, the cluster step takes it
-  exclusively — `internal/app/pipeline.go`).
+  exclusively: `internal/app/pipeline.go`).
 - **The records are checked against the disk.** A consistency job (`usecases.ReconcileVault`, run by
   the app on `pipeline.reconcile_interval`) verifies that every artefact a step claims exists, and
   invalidates the derivation when it does not. The same job keeps step 4 fed (it asks for a pass
@@ -348,7 +348,7 @@ structural consequences:
 - **The cluster step is deterministic and incremental.** `usecases.ClusterPass`:
   1. **prune** members that vanished, and clusters that lost all of them;
   2. **attach** free claims to an existing cluster by centroid cosine (`cluster.attach_min_score`);
-  3. **graph** the remaining free claims — sparse IDF-weighted neighbours (`neighbor_k`,
+  3. **graph** the remaining free claims: sparse IDF-weighted neighbours (`neighbor_k`,
      `min_claim_score`), merges with quality gates (`merge_min_internal`, `merge_min_gap`,
      `cross_topic_min_edges`) and splits at the weakest bridges (`split_min_core_size`);
   4. **overlap** a claim into several clusters only when it has at least `overlap_min_edges` real
@@ -369,12 +369,12 @@ structural consequences:
 
 ### 4.6 Asks (`asks/`, saved questions and answers, records)
 
-- **An Ask is a record, not a cluster.** `asks/<run-id>.md` carries the question and the answer
+- **An Ask is a record separate from clusters.** `asks/<run-id>.md` carries the question and the answer
   (Markdown frontmatter + body). Citations are stored as ordinary Markdown links; legacy
-  `[[claim:...]]` files are normalised at start-up. It is written automatically when a query succeeds
+  `[[claim:...]]` files are normalized at start-up. It is written automatically when a query succeeds
   and is removed to `.trash/asks/` only by the reader.
 - **The ID is the query run's ID**, so a saved answer remains traceable to the run and its tool steps.
-- **Never a cluster:** Ask records have no topics, no atoms and no membership.
+- **Ask records have no topics, no atoms and no membership.**
 
 ### 4.7 The index (SQLite, in the vault root, derived)
 
@@ -383,17 +383,17 @@ structural consequences:
   `task sqlc:generate`.
 - **Query files are ASCII-only.** sqlc's sqlite engine mis-splits a query file at non-ASCII bytes:
   a multi-byte character in a comment shifts the tail of a later statement into SQL that still
-  compiles and still passes `sqlc vet` — the damage only shows at runtime. Keep `*.sql` free of
+  compiles and still passes `sqlc vet`; the damage only shows at runtime. Keep `*.sql` free of
   em-dashes and accents (the generated const in `dal/` is the thing to check after `sqlc:generate`).
-- **A whole-vault read is a PROJECTION or a STREAM, never the list read.** `ListAtoms` (every
+- **Whole-vault reads use a projection or a stream rather than the list read.** `ListAtoms` (every
   column, plus hydration) serves a reader that renders claims; a pass that walks every claim reads
   only the columns it uses (`AtomAddresses`, `AtomIDs`, `ListOldestAtoms`, `AtomTextsForIDs`,
-  `SourcesForAtoms`) or walks the table as a stream and keeps nothing (`StreamAtomTexts` — see
+  `SourcesForAtoms`) or walks the table as a stream and keeps nothing (`StreamAtomTexts`, see
   `queries/atom_projections.sql`; the association pass and the health checks fold their work from
   that stream). Reading bodies to answer "which claims exist" is how a pass over 135 new claims
   cost the whole vault.
-- **Hydration hydrates the page, not the table.** A list read carries provenance for the rows it
-  RETURNS (`AtomSourcesForAtoms`, `AtomSourceCountsForAtoms`) — never
+- **Hydration covers only the page.** A list read carries provenance for the rows it
+  RETURNS (`AtomSourcesForAtoms`, `AtomSourceCountsForAtoms`), never
   by loading every row of `atom_sources` to decorate fifty. And a hydration failure is an ERROR, not
   a missing field: a caller that re-saves a silently-under-hydrated atom DELETES its provenance.
   A bounded queue walk (`ListOldestAtoms`) therefore reads text only, and re-reads each atom WHOLE
@@ -402,16 +402,16 @@ structural consequences:
   numbered file. A down section is mandatory.
 - **One repository per entity.** `atom_repository.go` implements `interfaces.IndexRepository`.
 - **`sqlc vet` + `sqlc diff`** run as a gate (`task sqlc:verify`).
-- **Tests use `:memory:`** — migrations run through the same chain as in production.
+- **Tests use `:memory:`**: migrations run through the same chain as in production.
 - **`PRAGMA`s are set centrally on open** (`journal_mode=WAL`, `busy_timeout`, `foreign_keys`,
-  `synchronous`) — in the DSN, so every pooled connection gets them.
-- **A small pool, not one connection.** WAL lets readers and the one writer work at the same time;
+  `synchronous`), in the DSN, so every pooled connection gets them.
+- **Small connection pool:** WAL lets readers and the one writer work at the same time;
   with a single connection a slow aggregate (the sources list) stalled every write, step records
   included. Writes still serialise on SQLite's lock and `busy_timeout(5000)` absorbs the wait. An
   in-memory index stays on ONE connection: every connection to `:memory:` is a different database.
 - **The schema carries its own SHAPE** (`PRAGMA user_version`, written by the initial migration,
-  compared by `persistence.Open`). goose cannot notice a database written by an older build — it does
-  not run an applied migration again — and the failure names a column instead of the reason. A mismatch
+  compared by `persistence.Open`). goose cannot notice a database written by an older build (it does
+  not run an applied migration again), and the failure names a column instead of the reason. A mismatch
   is REPORTED (start-up log, `GET /api/v1/status`, `thought-keeper status`) and never repaired by the
   app: the index lives in the vault, and deleting it is the user's decision.
 - **Everything derived is rebuildable.** `reindex` re-derives atoms, cluster rows, sources and node
@@ -421,7 +421,7 @@ structural consequences:
 - **The sidecar rule.** Every derived file lies next to what it is about, named after it plus a
   suffix (`objects.SidecarPath`); it has exactly ONE owner, is deleted with it
   (`objects.RemoveSidecars`), is never mistaken for an object, and carries no content that
-  cannot be derived elsewhere — except the *records* (`.meta`, `.log`), where the file is the
+  cannot be derived elsewhere, except the *records* (`.meta`, `.log`), where the file is the
   authority. The one shared cache is `.thought-keeper/favicons/`. See **`docs/storage.md` →
   Sidecars**.
 - **A source is ONE folder entry.** Everything about it lives next to its object in `sources/`:
@@ -437,7 +437,7 @@ structural consequences:
   file).
 - **IDs are ULIDs stored in a 16-byte `BLOB` column** (`NOT NULL PRIMARY KEY`,
   `CHECK (length(id) = 16)`). Content hashes are hex `TEXT` with a unique index. On the wire, ids
-  are the 26-character Crockford Base32 string; conversion happens at the boundary.
+  are the 26-character Crockford Base32 string; conversion happens when data enters the API.
 - **Search is FTS5.** `atoms_fts` (claims/bodies) and `source_nodes_fts`
   (section text) provide the lexical half of vectorless retrieval. If the bundled SQLite lacks
   FTS5, a `LIKE` fallback is gated by a startup capability check and surfaced in the status report.
@@ -446,7 +446,7 @@ structural consequences:
 
 ## 5. API Rules
 
-The endpoint surface is in **`docs/api.md`**.
+The endpoint reference is in **`docs/api.md`**.
 
 - **The service is internal to the desktop app.** It binds loopback only and serves the PWA at `/`
   (same origin) and the JSON API at `/api/v1`; there is no token and no CORS. The port is fixed or
@@ -481,13 +481,13 @@ The endpoint surface is in **`docs/api.md`**.
   atoms, tags pages and curates vocabularies; `model_reason` (strong) answers queries and will run
   semantic lint. Step 4 uses no model.
 - **Tools are the whole interface to the world.** Each tool maps to one use case or read; no
-  filesystem, shell or network access outside a declared tool. The contract lives in
+  filesystem, shell or network access outside a declared tool. The rules live in
   `docs/agent.md`.
-- **Retrieval is a tool, not a prompt trick.** The query agent navigates claims with `list_topics`,
+- **Retrieval runs through tools.** The query agent navigates claims with `list_topics`,
   `search` (claims), `read_atom` and `list_atoms`; the outline agent uses the PageIndex tree via
-  `read_source_node`. Reasoning over hierarchy and graph, never over embeddings.
+  `read_source_node`. Reasoning runs over hierarchy and graph, without embeddings.
 - **Agentic OCR use is explicit.** Atomizing a page whose text came from OCR carries an
-  `ocr: true` marker so the provenance is honest about a lossy extraction.
+  `ocr: true` marker so the provenance records the lossy extraction.
 - **Everything is recorded.** Every run writes a `runs` row; every tool call writes a `run_steps`
   row. Audit tables are append-only and are not rebuilt by `reindex`.
 - **The loop is bounded.** The derivation uses `openai.max_iterations` (clamped to 6–14 per part);
@@ -517,16 +517,16 @@ The endpoint surface is in **`docs/api.md`**.
 | `syft`/`grype`/`grant` | Supply-chain audit (`task audit`)  |
 
 External tools (**poppler**: `pdftotext` + `pdftocairo`, and `tesseract`) are invoked **ad-hoc per
-call via stdin/stdout** — never a daemon or a long-running process. In development `mise install`
+call via stdin/stdout**, never as a daemon or a long-running process. In development `mise install`
 provides them; in production they are system prerequisites. A startup capability check decides what
 is actually available; when absent, PDF text/OCR is unavailable and the affected sources are
 flagged rather than silently empty.
 
 ### Rules
 
-- **`.golangci.yml` is Scriber's in essence** — `default: none` plus an explicit linter list; the
+- **`.golangci.yml` follows Scriber:** `default: none` plus an explicit linter list; the
   only deviation is the exclusion path for generated sqlc code.
-- **gofumpt instead of gofmt.** Deviations are defects, not taste.
+- **gofumpt formatting:** deviations are defects.
 - **Short loop:** `task format:go` → `task lint:go` → `task unit-tests` → `task integration-tests`.
   `task check` is the sum (modernize, format, lint-fix, both test tiers, sqlc:verify, web:check).
 - **lefthook** blocks the commit: audit when `go.{mod,sum}` changes, plus format and lint.
@@ -558,39 +558,39 @@ flagged rather than silently empty.
 ## 8. Implementation Phases
 
 **Phases 1–8 are implemented.** The semantic (LLM) lint pass is deferred, and git-backed snapshots
-and trash *restore* are not built — both are tracked in `TODO.md`. Beyond the phase list: URL intake
+and trash *restore* are not built; both are tracked in `TODO.md`. Beyond the phase list: URL intake
 + scheduled refresh (with derivation correction of a changed source), source deletion (trash) and
 inline raw source viewing, drag & drop uploads, wiki pages with derived tags and two curated
 vocabularies, language-aware search, and an event-driven (SSE) **claim-first PWA** on the studio
-palette — a calm, Notion-flavored reader whose sidebar is a finite set of lenses: **Claims, Wiki,
+palette, a Notion-flavored reader whose sidebar is a fixed set of lenses: **Claims, Wiki,
 Sources, Attention, Bookmarks, Ask, Status**. A cluster is visible only as a claim's peers.
 
-1. **Foundation** — module, tooling, config, logging, SQLite incl. `PRAGMA`s, goose migrations,
+1. **Foundation:** module, tooling, config, logging, SQLite incl. `PRAGMA`s, goose migrations,
    `status` report, vault flock. *Done when `task check` is green and an empty app starts.*
-2. **Sources & index** — content-addressed store (SHA-256, shard dirs, dedupe), kind detection,
+2. **Sources & index:** content-addressed store (SHA-256, shard dirs, dedupe), kind detection,
    intake, the schema, FTS5 capability check, `reindex_vault`.
    *Done when dropping `.md`/`.txt`/`.pdf` files yields deduplicated sources and a rebuildable index.*
-3. **Extraction & trees** — markdown/text/PDF/EPUB extractors, the external-tool OCR fallback with
+3. **Extraction & trees:** markdown/text/PDF/EPUB extractors, the external-tool OCR fallback with
    capability check, the tree builder, `rebuild-trees`.
    *Done when a text-layer PDF becomes a navigable tree, an EPUB becomes its chapters, and a scanned
    PDF is OCR'd (or flagged when tools are absent).*
-4. **Atoms** — atom store + codec, the distill agent (claims, topics, provenance, status), the
+4. **Atoms:** atom store + codec, the distill agent (claims, topics, provenance, status), the
    atom graph and claim-topic catalog.
    *Done when a source becomes claims with a flat topic and provenance to their source nodes.*
-5. **Clusters** — the titleless cluster store, the deterministic claim graph with attach/split/overlap,
+5. **Clusters:** the titleless cluster store, the deterministic claim graph with attach/split/overlap,
    cluster membership reads, and the claim-peer view.
    *Done when the claims of several sources are grouped without a page or a model.*
-6. **Query & lint** — `query_knowledge` with mandatory claim citations, automatically saved Ask
+6. **Query & lint:** `query_knowledge` with mandatory claim citations, automatically saved Ask
    records, the claim finder, programmatic lint over claims, `lint_findings`.
    *Done when a question returns a cited answer, and lint reports actionable findings.*
-7. **Desktop shell** — the `app` lifecycle: single instance, port discovery + runtime file, graceful
+7. **Desktop shell:** the `app` lifecycle: single instance, port discovery + runtime file, graceful
    shutdown, and the pure-Go cross-platform tray (`github.com/gogpu/systray`, zero CGO) with *Open* /
    *Pause watcher* / *Quit* (+ OS notifications); `--headless` for environments without a tray host.
    The UI is the **PWA**, served by the embedded web handler; there is no native window and no
    WebView (a native shell would be CGO by nature, see § 1).
    *Done when the app lives in the tray, a second launch focuses the running instance, and quitting
    releases the lock cleanly.*
-8. **PWA & operations** — the web UI served by Chi from `go:embed` (claims and their cluster peers,
+8. **PWA & operations:** the web UI served by Chi from `go:embed` (claims and their cluster peers,
    wiki pages, sources, source trees, query; same origin), plus source deletion to `.trash/` and the
    `VACUUM INTO` backup recipe.
    *Done when the PWA drives the whole loop in a browser tab.* Trash restore is still open
@@ -600,24 +600,24 @@ Sources, Attention, Bookmarks, Ask, Status**. A cluster is visible only as a cla
 
 ## 9. References
 
-- `AGENTS.md` — entry point: positioning, ubiquitous language, the pipeline in brief, structure,
+- `AGENTS.md`: entry point: positioning, ubiquitous language, the pipeline in brief, structure,
   working agreements, and the documentation map.
-- `docs/` — the domain reference: pipeline, storage, data model, retrieval, agent, API, PWA,
+- `docs/`: the domain reference: pipeline, storage, data model, retrieval, agent, API, PWA,
   operations.
-- **`TODO.md`** — open work and open questions.
-- **[Karpathy, *LLM Wiki*](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f)** —
+- **`TODO.md`**: open work and open questions.
+- **[Karpathy, *LLM Wiki*](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f)**:
   the pattern: raw → wiki → schema; Capture / Query / Lint; `index.md` + `log.md`.
-- **[cablate, *llm-atomic-wiki*](https://github.com/cablate/llm-atomic-wiki)** — the atom layer,
+- **[cablate, *llm-atomic-wiki*](https://github.com/cablate/llm-atomic-wiki)**: the atom layer,
   flat claim topics, two-layer lint, the naming lock; "atoms are the source of truth, wiki is a
   derived cache".
-- **[PageIndex](https://github.com/VectifyAI/PageIndex)** — vectorless, reasoning-based RAG:
+- **[PageIndex](https://github.com/VectifyAI/PageIndex)**: vectorless, reasoning-based RAG:
   hierarchical tree index, LLM reasoning over the tree, traceable retrieval.
-- `../scriber/ARCHITECTURE.md` — primary structural model.
-- `../syncraft/ARCHITECTURE.md` and `../syncraft/server/` — chi router and DI.
-- `../stay-awake` — the house's native tray app (Linux appindicator, Windows `Shell_NotifyIcon`):
+- `../scriber/ARCHITECTURE.md`: primary structural model.
+- `../syncraft/ARCHITECTURE.md` and `../syncraft/server/`: chi router and DI.
+- `../stay-awake`: the house's native tray app (Linux appindicator, Windows `Shell_NotifyIcon`):
   the desktop-shell shape this project mirrors in Go.
-- **[gogpu/systray](https://github.com/gogpu/systray)** — pure-Go, zero-CGO cross-platform tray
+- **[gogpu/systray](https://github.com/gogpu/systray)**: pure-Go, zero-CGO cross-platform tray
   (`Shell_NotifyIcon` / `NSStatusBar` via pure-Go FFI / D-Bus StatusNotifierItem): the tray this
   project uses. `getlantern/systray` and `fyne.io/systray` are the CGO alternatives.
-- `../openaidemo/` — the native OpenAI tool-calling loop.
-- `../gaugemind` — sqlc + goose + SQLite in the same house style.
+- `../openaidemo/`: the native OpenAI tool-calling loop.
+- `../gaugemind`: sqlc + goose + SQLite in the same house style.
